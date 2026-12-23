@@ -1,0 +1,333 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Global default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // --- Global Helpers ---
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+    function incoming() { return request.resource.data; }
+    function existing() { return resource.data; }
+    function isSignedIn() { return request.auth != null; }
+    function isOwner(userId) { return isSignedIn() && request.auth.uid == userId; }
+    function isValidTimestamp(ts) { return ts is timestamp && ts <= request.time; }
+    function isStringBounded(val, minLen, maxLen) {
+      return val is string && val.size() >= minLen && val.size() <= maxLen;
+    }
+    function isStringListBounded(val, maxItems) {
+      return val is list && val.size() <= maxItems && (val.size() == 0 || val[0] is string);
+    }
+
+    // --- Validation Helpers ---
+    function isValidUserProfile(data, userId) {
+      return data.userId == userId &&
+        isStringBounded(data.displayName, 1, 60) &&
+        (!('photoUrl' in data) || isStringBounded(data.photoUrl, 0, 500)) &&
+        data.totalXp is int && data.totalXp >= 0 && data.totalXp <= 10000000 &&
+        data.level is int && data.level >= 1 && data.level <= 200 &&
+        (!('coins' in data) || (data.coins is int && data.coins >= 0 && data.coins <= 10000000)) &&
+        (!('currentStreak' in data) || (data.currentStreak is int && data.currentStreak >= 0 && data.currentStreak <= 5000)) &&
+        (!('longestStreak' in data) || (data.longestStreak is int && data.longestStreak >= 0 && data.longestStreak <= 5000)) &&
+        (!('lastStudyDate' in data) || isStringBounded(data.lastStudyDate, 0, 20)) &&
+        data.hearts is int && data.hearts >= 0 && data.hearts <= 5 &&
+        (!('lastHeartRefillAt' in data) || isValidTimestamp(data.lastHeartRefillAt)) &&
+        (!('dailyQuestDate' in data) || isStringBounded(data.dailyQuestDate, 0, 20)) &&
+        (!('dailyQuestDone' in data) || data.dailyQuestDone is bool) &&
+        (!('dailyChestClaimedDate' in data) || isStringBounded(data.dailyChestClaimedDate, 0, 20)) &&
+        (!('dailyQuestionCount' in data) || (data.dailyQuestionCount is int && data.dailyQuestionCount >= 3 && data.dailyQuestionCount <= 20)) &&
+        (!('difficultyPref' in data) || data.difficultyPref in ['EASY', 'MEDIUM', 'HARD', 'EXPERT']) &&
+        (!('darkModePref' in data) || data.darkModePref in ['SYSTEM', 'LIGHT', 'DARK']) &&
+        (!('profilePublic' in data) || data.profilePublic is bool) &&
+        (!('aiCallsToday' in data) || (data.aiCallsToday is int && data.aiCallsToday >= 0 && data.aiCallsToday <= 100000)) &&
+        (!('aiCallsDateKey' in data) || isStringBounded(data.aiCallsDateKey, 0, 20)) &&
+        (!('extraCallPurchasedDateKey' in data) || isStringBounded(data.extraCallPurchasedDateKey, 0, 20)) &&
+        (!('isMasterMode' in data) || data.isMasterMode is bool) &&
+        (!('totalQuizzesCompleted' in data) || (data.totalQuizzesCompleted is int && data.totalQuizzesCompleted >= 0)) &&
+        (!('totalQuestionsAnswered' in data) || (data.totalQuestionsAnswered is int && data.totalQuestionsAnswered >= 0)) &&
+        (!('totalCorrectAnswers' in data) || (data.totalCorrectAnswers is int && data.totalCorrectAnswers >= 0)) &&
+        (!('totalLearningSeconds' in data) || (data.totalLearningSeconds is int && data.totalLearningSeconds >= 0)) &&
+        (!('bossesDefeated' in data) || (data.bossesDefeated is int && data.bossesDefeated >= 0)) &&
+        (!('unlockedAchievements' in data) || isStringListBounded(data.unlockedAchievements, 50)) &&
+        (!('equippedSkin' in data) || isStringBounded(data.equippedSkin, 0, 40)) &&
+        (!('equippedHair' in data) || isStringBounded(data.equippedHair, 0, 40)) &&
+        (!('equippedOutfit' in data) || isStringBounded(data.equippedOutfit, 0, 40)) &&
+        (!('equippedAccessory' in data) || isStringBounded(data.equippedAccessory, 0, 40)) &&
+        (!('equippedBackground' in data) || isStringBounded(data.equippedBackground, 0, 40)) &&
+        (!('ownedCosmetics' in data) || isStringListBounded(data.ownedCosmetics, 100)) &&
+        (!('streakHistory' in data) || isStringListBounded(data.streakHistory, 366)) &&
+        isValidTimestamp(data.createdAt) &&
+        isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidStudyDocument(data, userId) {
+      return data.userId == userId &&
+        isStringBounded(data.title, 1, 120) &&
+        isStringBounded(data.fileName, 1, 180) &&
+        (!('collectionName' in data) || isStringBounded(data.collectionName, 0, 80)) &&
+        (!('pageCount' in data) || (data.pageCount is int && data.pageCount >= 0 && data.pageCount <= 2000)) &&
+        (!('wordCount' in data) || (data.wordCount is int && data.wordCount >= 0 && data.wordCount <= 500000)) &&
+        data.status in ['PROCESSING', 'READY', 'SCANNED_NEEDS_OCR', 'ERROR'] &&
+        (!('extractedText' in data) || isStringBounded(data.extractedText, 0, 200000)) &&
+        (!('summary' in data) || isStringBounded(data.summary, 0, 4000)) &&
+        (!('chapters' in data) || isStringListBounded(data.chapters, 30)) &&
+        (!('detectedTopics' in data) || isStringListBounded(data.detectedTopics, 40)) &&
+        (!('selectedTopics' in data) || isStringListBounded(data.selectedTopics, 40)) &&
+        isValidTimestamp(data.createdAt) &&
+        isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidTopicMastery(data, userId) {
+      return data.userId == userId &&
+        isStringBounded(data.documentId, 1, 128) &&
+        isStringBounded(data.topicName, 1, 120) &&
+        (!('chapterName' in data) || isStringBounded(data.chapterName, 0, 120)) &&
+        data.stage in ['NOT_STARTED', 'LEARNING', 'PRACTICING', 'ADVANCED', 'MASTERED'] &&
+        data.masteryPercent is int && data.masteryPercent >= 0 && data.masteryPercent <= 100 &&
+        (!('attempts' in data) || (data.attempts is int && data.attempts >= 0)) &&
+        (!('correctCount' in data) || (data.correctCount is int && data.correctCount >= 0)) &&
+        (!('consecutiveCorrect' in data) || (data.consecutiveCorrect is int && data.consecutiveCorrect >= 0)) &&
+        (!('repetitionStep' in data) || (data.repetitionStep is int && data.repetitionStep >= 0 && data.repetitionStep <= 5)) &&
+        (!('nextReviewEpochMs' in data) || data.nextReviewEpochMs is int) &&
+        (!('bossDefeated' in data) || data.bossDefeated is bool) &&
+        (!('lastStudiedAt' in data) || isValidTimestamp(data.lastStudiedAt)) &&
+        isValidTimestamp(data.createdAt) &&
+        isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidQuizSession(data, userId) {
+      return data.userId == userId &&
+        data.mode in ['DAILY_QUEST', 'PRACTICE', 'BOSS_BATTLE', 'MEMORY_REVIVAL'] &&
+        isStringBounded(data.title, 1, 160) &&
+        data.difficulty in ['EASY', 'MEDIUM', 'HARD', 'EXPERT'] &&
+        (!('topicNames' in data) || isStringListBounded(data.topicNames, 30)) &&
+        data.totalQuestions is int && data.totalQuestions >= 1 && data.totalQuestions <= 50 &&
+        data.correctCount is int && data.correctCount >= 0 && data.correctCount <= data.totalQuestions &&
+        data.xpAwarded is int && data.xpAwarded >= 0 && data.xpAwarded <= 2000 &&
+        (!('durationSeconds' in data) || (data.durationSeconds is int && data.durationSeconds >= 0 && data.durationSeconds <= 86400)) &&
+        (!('bossName' in data) || isStringBounded(data.bossName, 0, 100)) &&
+        (!('bossDefeated' in data) || data.bossDefeated is bool) &&
+        (!('weakTopics' in data) || isStringListBounded(data.weakTopics, 20)) &&
+        (!('strongTopics' in data) || isStringListBounded(data.strongTopics, 20)) &&
+        data.claimed is bool &&
+        isValidTimestamp(data.createdAt);
+    }
+
+    function isValidDailyActivity(data, userId) {
+      return data.userId == userId &&
+        isStringBounded(data.dateKey, 8, 12) &&
+        data.xpEarned is int && data.xpEarned >= 0 && data.xpEarned <= 100000 &&
+        data.questionsAnswered is int && data.questionsAnswered >= 0 && data.questionsAnswered <= 5000 &&
+        data.correctAnswers is int && data.correctAnswers >= 0 && data.correctAnswers <= data.questionsAnswered &&
+        (!('minutesSpent' in data) || (data.minutesSpent is int && data.minutesSpent >= 0 && data.minutesSpent <= 1440)) &&
+        (!('quizzesDone' in data) || (data.quizzesDone is int && data.quizzesDone >= 0 && data.quizzesDone <= 500)) &&
+        isValidTimestamp(data.createdAt) &&
+        isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidXpTransaction(data, userId) {
+      return data.userId == userId &&
+        isStringBounded(data.sourceId, 1, 140) &&
+        isStringBounded(data.reason, 1, 160) &&
+        data.amount is int && data.amount > 0 && data.amount <= 2000 &&
+        isValidTimestamp(data.createdAt);
+    }
+
+    function isValidTutorMessage(data, userId) {
+      return data.userId == userId &&
+        data.role in ['user', 'model'] &&
+        isStringBounded(data.text, 1, 16000) &&
+        (!('docTitle' in data) || isStringBounded(data.docTitle, 0, 140)) &&
+        isValidTimestamp(data.createdAt);
+    }
+
+    function isValidLeaderboardEntry(data, userId) {
+      return data.userId == userId &&
+        isStringBounded(data.displayName, 1, 60) &&
+        data.weeklyXp is int && data.weeklyXp >= 0 && data.weeklyXp <= 10000000 &&
+        data.level is int && data.level >= 1 && data.level <= 200 &&
+        data.currentStreak is int && data.currentStreak >= 0 && data.currentStreak <= 5000 &&
+        (!('equippedOutfit' in data) || isStringBounded(data.equippedOutfit, 0, 40)) &&
+        (!('equippedAccessory' in data) || isStringBounded(data.equippedAccessory, 0, 40)) &&
+        (!('equippedBackground' in data) || isStringBounded(data.equippedBackground, 0, 40)) &&
+        isValidTimestamp(data.updatedAt);
+    }
+
+    // --- User Profile ---
+    match /users/{userId} {
+      allow get: if isValidId(userId) && isOwner(userId);
+      allow list: if false;
+
+      allow create: if isValidId(userId) &&
+        isOwner(userId) &&
+        incoming().keys().hasAll(['userId', 'displayName', 'totalXp', 'level', 'hearts', 'createdAt', 'updatedAt']) &&
+        incoming().keys().hasOnly([
+          'userId', 'displayName', 'photoUrl', 'totalXp', 'level', 'coins',
+          'currentStreak', 'longestStreak', 'lastStudyDate', 'hearts', 'lastHeartRefillAt',
+          'dailyQuestDate', 'dailyQuestDone', 'dailyChestClaimedDate', 'dailyQuestionCount',
+          'difficultyPref', 'darkModePref', 'profilePublic', 'aiCallsToday', 'aiCallsDateKey',
+          'extraCallPurchasedDateKey', 'isMasterMode', 'totalQuizzesCompleted',
+          'totalQuestionsAnswered', 'totalCorrectAnswers', 'totalLearningSeconds',
+          'bossesDefeated', 'unlockedAchievements', 'equippedSkin', 'equippedHair',
+          'equippedOutfit', 'equippedAccessory', 'equippedBackground', 'ownedCosmetics',
+          'streakHistory', 'createdAt', 'updatedAt'
+        ]) &&
+        isValidUserProfile(incoming(), userId);
+
+      allow update: if isValidId(userId) &&
+        isOwner(userId) &&
+        isValidUserProfile(incoming(), userId) &&
+        incoming().userId == existing().userId &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().diff(existing()).affectedKeys().hasOnly([
+          'displayName', 'photoUrl', 'totalXp', 'level', 'coins',
+          'currentStreak', 'longestStreak', 'lastStudyDate', 'hearts', 'lastHeartRefillAt',
+          'dailyQuestDate', 'dailyQuestDone', 'dailyChestClaimedDate', 'dailyQuestionCount',
+          'difficultyPref', 'darkModePref', 'profilePublic', 'aiCallsToday', 'aiCallsDateKey',
+          'extraCallPurchasedDateKey', 'isMasterMode', 'totalQuizzesCompleted',
+          'totalQuestionsAnswered', 'totalCorrectAnswers', 'totalLearningSeconds',
+          'bossesDefeated', 'unlockedAchievements', 'equippedSkin', 'equippedHair',
+          'equippedOutfit', 'equippedAccessory', 'equippedBackground', 'ownedCosmetics',
+          'streakHistory', 'updatedAt'
+        ]);
+
+      allow delete: if isValidId(userId) && isOwner(userId);
+
+      // --- Study Documents ---
+      match /documents/{docId} {
+        allow get: if isValidId(userId) && isValidId(docId) && isOwner(userId);
+        allow list: if isOwner(userId);
+        allow create: if isValidId(userId) && isValidId(docId) && isOwner(userId) &&
+          incoming().keys().hasAll(['userId', 'title', 'fileName', 'status', 'createdAt', 'updatedAt']) &&
+          incoming().keys().hasOnly([
+            'userId', 'title', 'fileName', 'collectionName', 'pageCount', 'wordCount',
+            'status', 'extractedText', 'summary', 'chapters', 'detectedTopics',
+            'selectedTopics', 'createdAt', 'updatedAt'
+          ]) &&
+          isValidStudyDocument(incoming(), userId);
+        allow update: if isValidId(userId) && isValidId(docId) && isOwner(userId) &&
+          isValidStudyDocument(incoming(), userId) &&
+          incoming().userId == existing().userId &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'title', 'collectionName', 'pageCount', 'wordCount', 'status',
+            'extractedText', 'summary', 'chapters', 'detectedTopics',
+            'selectedTopics', 'updatedAt'
+          ]);
+        allow delete: if isValidId(userId) && isValidId(docId) && isOwner(userId);
+      }
+
+      // --- Topic Mastery / Skill Tree Nodes ---
+      match /topicMastery/{topicId} {
+        allow get: if isValidId(userId) && isValidId(topicId) && isOwner(userId);
+        allow list: if isOwner(userId);
+        allow create: if isValidId(userId) && isValidId(topicId) && isOwner(userId) &&
+          incoming().keys().hasAll(['userId', 'documentId', 'topicName', 'stage', 'masteryPercent', 'createdAt', 'updatedAt']) &&
+          incoming().keys().hasOnly([
+            'userId', 'documentId', 'topicName', 'chapterName', 'stage',
+            'masteryPercent', 'attempts', 'correctCount', 'consecutiveCorrect',
+            'repetitionStep', 'nextReviewEpochMs', 'bossDefeated', 'lastStudiedAt',
+            'createdAt', 'updatedAt'
+          ]) &&
+          isValidTopicMastery(incoming(), userId);
+        allow update: if isValidId(userId) && isValidId(topicId) && isOwner(userId) &&
+          isValidTopicMastery(incoming(), userId) &&
+          incoming().userId == existing().userId &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'documentId', 'topicName', 'chapterName', 'stage', 'masteryPercent',
+            'attempts', 'correctCount', 'consecutiveCorrect', 'repetitionStep',
+            'nextReviewEpochMs', 'bossDefeated', 'lastStudiedAt', 'updatedAt'
+          ]);
+        allow delete: if isValidId(userId) && isValidId(topicId) && isOwner(userId);
+      }
+
+      // --- Quiz Sessions (Immutable after claim) ---
+      match /quizSessions/{sessionId} {
+        allow get: if isValidId(userId) && isValidId(sessionId) && isOwner(userId);
+        allow list: if isOwner(userId);
+        allow create: if isValidId(userId) && isValidId(sessionId) && isOwner(userId) &&
+          incoming().keys().hasAll(['userId', 'mode', 'title', 'difficulty', 'totalQuestions', 'correctCount', 'xpAwarded', 'claimed', 'createdAt']) &&
+          incoming().keys().hasOnly([
+            'userId', 'mode', 'title', 'difficulty', 'topicNames', 'totalQuestions',
+            'correctCount', 'xpAwarded', 'durationSeconds', 'bossName', 'bossDefeated',
+            'weakTopics', 'strongTopics', 'claimed', 'createdAt'
+          ]) &&
+          isValidQuizSession(incoming(), userId);
+        // Terminal state lock: claimed quiz sessions cannot be re-claimed or edited
+        allow update: if false;
+        allow delete: if isValidId(userId) && isValidId(sessionId) && isOwner(userId);
+      }
+
+      // --- Weekly / Daily Activity ---
+      match /weeklyActivity/{dateKey} {
+        allow get: if isValidId(userId) && isValidId(dateKey) && isOwner(userId);
+        allow list: if isOwner(userId);
+        allow create: if isValidId(userId) && isValidId(dateKey) && isOwner(userId) &&
+          incoming().keys().hasAll(['userId', 'dateKey', 'xpEarned', 'questionsAnswered', 'correctAnswers', 'createdAt', 'updatedAt']) &&
+          incoming().keys().hasOnly([
+            'userId', 'dateKey', 'xpEarned', 'questionsAnswered', 'correctAnswers',
+            'minutesSpent', 'quizzesDone', 'createdAt', 'updatedAt'
+          ]) &&
+          isValidDailyActivity(incoming(), userId);
+        allow update: if isValidId(userId) && isValidId(dateKey) && isOwner(userId) &&
+          isValidDailyActivity(incoming(), userId) &&
+          incoming().userId == existing().userId &&
+          incoming().dateKey == existing().dateKey &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'xpEarned', 'questionsAnswered', 'correctAnswers', 'minutesSpent', 'quizzesDone', 'updatedAt'
+          ]);
+        allow delete: if false;
+      }
+
+      // --- Immutable XP Transactions (prevents double-claiming) ---
+      match /xpTransactions/{txId} {
+        allow get: if isValidId(userId) && isValidId(txId) && isOwner(userId);
+        allow list: if isOwner(userId);
+        allow create: if isValidId(userId) && isValidId(txId) && isOwner(userId) &&
+          incoming().keys().hasAll(['userId', 'sourceId', 'reason', 'amount', 'createdAt']) &&
+          incoming().keys().hasOnly(['userId', 'sourceId', 'reason', 'amount', 'createdAt']) &&
+          isValidXpTransaction(incoming(), userId);
+        allow update, delete: if false;
+      }
+
+      // --- AI Tutor Messages ---
+      match /tutorMessages/{msgId} {
+        allow get: if isValidId(userId) && isValidId(msgId) && isOwner(userId);
+        allow list: if isOwner(userId);
+        allow create: if isValidId(userId) && isValidId(msgId) && isOwner(userId) &&
+          incoming().keys().hasAll(['userId', 'role', 'text', 'createdAt']) &&
+          incoming().keys().hasOnly(['userId', 'role', 'text', 'docTitle', 'createdAt']) &&
+          isValidTutorMessage(incoming(), userId);
+        allow update: if false;
+        allow delete: if isValidId(userId) && isValidId(msgId) && isOwner(userId);
+      }
+    }
+
+    // --- Opt-In Public Weekly Leaderboard (Zero PII) ---
+    match /leaderboard/{userId} {
+      allow get: if isValidId(userId) && isSignedIn();
+      allow list: if isSignedIn();
+      allow create: if isValidId(userId) && isOwner(userId) &&
+        incoming().keys().hasAll(['userId', 'displayName', 'weeklyXp', 'level', 'currentStreak', 'updatedAt']) &&
+        incoming().keys().hasOnly([
+          'userId', 'displayName', 'weeklyXp', 'level', 'currentStreak',
+          'equippedOutfit', 'equippedAccessory', 'equippedBackground', 'updatedAt'
+        ]) &&
+        isValidLeaderboardEntry(incoming(), userId);
+      allow update: if isValidId(userId) && isOwner(userId) &&
+        isValidLeaderboardEntry(incoming(), userId) &&
+        incoming().userId == existing().userId &&
+        incoming().diff(existing()).affectedKeys().hasOnly([
+          'displayName', 'weeklyXp', 'level', 'currentStreak',
+          'equippedOutfit', 'equippedAccessory', 'equippedBackground', 'updatedAt'
+        ]);
+      allow delete: if isValidId(userId) && isOwner(userId);
+    }
+  }
+}

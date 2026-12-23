@@ -1,0 +1,6 @@
+{
+  "name": "King's Classes",
+  "description": "An App by Kathan Thakkar. AI-powered gamified learning platform turning your study PDFs into adaptive quizzes, skill trees, daily quests, and boss battles.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

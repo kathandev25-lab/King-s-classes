@@ -1,0 +1,211 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "User Profile",
+      "description": "Private learner profile, RPG progression, streak, hearts, and avatar customization state.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "displayName": { "type": "string" },
+        "photoUrl": { "type": "string" },
+        "totalXp": { "type": "integer" },
+        "level": { "type": "integer" },
+        "coins": { "type": "integer" },
+        "currentStreak": { "type": "integer" },
+        "longestStreak": { "type": "integer" },
+        "lastStudyDate": { "type": "string" },
+        "hearts": { "type": "integer" },
+        "lastHeartRefillAt": { "type": "string", "format": "date-time", "description": "Set via FieldValue.serverTimestamp()" },
+        "dailyQuestDate": { "type": "string" },
+        "dailyQuestDone": { "type": "boolean" },
+        "dailyChestClaimedDate": { "type": "string" },
+        "dailyQuestionCount": { "type": "integer" },
+        "difficultyPref": { "type": "string", "enum": ["EASY", "MEDIUM", "HARD", "EXPERT"] },
+        "darkModePref": { "type": "string", "enum": ["SYSTEM", "LIGHT", "DARK"] },
+        "profilePublic": { "type": "boolean" },
+        "aiCallsToday": { "type": "integer" },
+        "aiCallsDateKey": { "type": "string" },
+        "extraCallPurchasedDateKey": { "type": "string" },
+        "isMasterMode": { "type": "boolean" },
+        "totalQuizzesCompleted": { "type": "integer" },
+        "totalQuestionsAnswered": { "type": "integer" },
+        "totalCorrectAnswers": { "type": "integer" },
+        "totalLearningSeconds": { "type": "integer" },
+        "bossesDefeated": { "type": "integer" },
+        "unlockedAchievements": { "type": "array" },
+        "equippedSkin": { "type": "string" },
+        "equippedHair": { "type": "string" },
+        "equippedOutfit": { "type": "string" },
+        "equippedAccessory": { "type": "string" },
+        "equippedBackground": { "type": "string" },
+        "ownedCosmetics": { "type": "array" },
+        "streakHistory": { "type": "array" },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Set via FieldValue.serverTimestamp()" },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Set via FieldValue.serverTimestamp()" }
+      },
+      "required": ["userId", "displayName", "totalXp", "level", "hearts", "createdAt", "updatedAt"]
+    },
+    "StudyDocument": {
+      "title": "Study Document",
+      "description": "Uploaded PDF metadata, extracted text content, and detected/selected topics.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "title": { "type": "string" },
+        "fileName": { "type": "string" },
+        "collectionName": { "type": "string" },
+        "pageCount": { "type": "integer" },
+        "wordCount": { "type": "integer" },
+        "status": { "type": "string", "enum": ["PROCESSING", "READY", "SCANNED_NEEDS_OCR", "ERROR"] },
+        "extractedText": { "type": "string" },
+        "summary": { "type": "string" },
+        "chapters": { "type": "array" },
+        "detectedTopics": { "type": "array" },
+        "selectedTopics": { "type": "array" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "title", "fileName", "status", "createdAt", "updatedAt"]
+    },
+    "TopicMastery": {
+      "title": "Topic Mastery",
+      "description": "Per-topic RPG skill tree stage and spaced repetition schedule.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "documentId": { "type": "string" },
+        "topicName": { "type": "string" },
+        "chapterName": { "type": "string" },
+        "stage": { "type": "string", "enum": ["NOT_STARTED", "LEARNING", "PRACTICING", "ADVANCED", "MASTERED"] },
+        "masteryPercent": { "type": "integer" },
+        "attempts": { "type": "integer" },
+        "correctCount": { "type": "integer" },
+        "consecutiveCorrect": { "type": "integer" },
+        "repetitionStep": { "type": "integer" },
+        "nextReviewEpochMs": { "type": "integer" },
+        "bossDefeated": { "type": "boolean" },
+        "lastStudiedAt": { "type": "string", "format": "date-time" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "documentId", "topicName", "stage", "masteryPercent", "createdAt", "updatedAt"]
+    },
+    "QuizSession": {
+      "title": "Quiz Session",
+      "description": "Completed quiz/boss/revival session record with anti-duplicate claim flag.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "mode": { "type": "string", "enum": ["DAILY_QUEST", "PRACTICE", "BOSS_BATTLE", "MEMORY_REVIVAL"] },
+        "title": { "type": "string" },
+        "difficulty": { "type": "string", "enum": ["EASY", "MEDIUM", "HARD", "EXPERT"] },
+        "topicNames": { "type": "array" },
+        "totalQuestions": { "type": "integer" },
+        "correctCount": { "type": "integer" },
+        "xpAwarded": { "type": "integer" },
+        "durationSeconds": { "type": "integer" },
+        "bossName": { "type": "string" },
+        "bossDefeated": { "type": "boolean" },
+        "weakTopics": { "type": "array" },
+        "strongTopics": { "type": "array" },
+        "claimed": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "mode", "title", "difficulty", "totalQuestions", "correctCount", "xpAwarded", "claimed", "createdAt"]
+    },
+    "DailyActivity": {
+      "title": "Daily Activity",
+      "description": "Per-day aggregated learning metrics for charts and weekly reports.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "dateKey": { "type": "string" },
+        "xpEarned": { "type": "integer" },
+        "questionsAnswered": { "type": "integer" },
+        "correctAnswers": { "type": "integer" },
+        "minutesSpent": { "type": "integer" },
+        "quizzesDone": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "dateKey", "xpEarned", "questionsAnswered", "correctAnswers", "createdAt", "updatedAt"]
+    },
+    "XpTransaction": {
+      "title": "XP Transaction",
+      "description": "Immutable XP ledger entry keyed by source ID to prevent duplicate claims.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "sourceId": { "type": "string" },
+        "reason": { "type": "string" },
+        "amount": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "sourceId", "reason", "amount", "createdAt"]
+    },
+    "TutorMessage": {
+      "title": "Tutor Message",
+      "description": "AI Personal Tutor chat message grounded in uploaded study materials.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "role": { "type": "string", "enum": ["user", "model"] },
+        "text": { "type": "string" },
+        "docTitle": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "role", "text", "createdAt"]
+    },
+    "LeaderboardEntry": {
+      "title": "Leaderboard Entry",
+      "description": "Opt-in public weekly XP leaderboard card containing zero PII.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "displayName": { "type": "string" },
+        "weeklyXp": { "type": "integer" },
+        "level": { "type": "integer" },
+        "currentStreak": { "type": "integer" },
+        "equippedOutfit": { "type": "string" },
+        "equippedAccessory": { "type": "string" },
+        "equippedBackground": { "type": "string" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "displayName", "weeklyXp", "level", "currentStreak", "updatedAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "Private authenticated user profile and gamification state."
+    },
+    "/users/{userId}/documents/{docId}": {
+      "schema": { "$ref": "#/entities/StudyDocument" },
+      "description": "Private uploaded PDF study documents and extracted text."
+    },
+    "/users/{userId}/topicMastery/{topicId}": {
+      "schema": { "$ref": "#/entities/TopicMastery" },
+      "description": "Private skill tree node progression and spaced repetition schedules."
+    },
+    "/users/{userId}/quizSessions/{sessionId}": {
+      "schema": { "$ref": "#/entities/QuizSession" },
+      "description": "Private quiz, daily quest, boss battle, and revival session records."
+    },
+    "/users/{userId}/weeklyActivity/{dateKey}": {
+      "schema": { "$ref": "#/entities/DailyActivity" },
+      "description": "Private daily learning stats indexed by yyyy-MM-dd."
+    },
+    "/users/{userId}/xpTransactions/{txId}": {
+      "schema": { "$ref": "#/entities/XpTransaction" },
+      "description": "Immutable XP transaction ledger preventing duplicate reward claims."
+    },
+    "/users/{userId}/tutorMessages/{msgId}": {
+      "schema": { "$ref": "#/entities/TutorMessage" },
+      "description": "Private AI tutor chat history."
+    },
+    "/leaderboard/{userId}": {
+      "schema": { "$ref": "#/entities/LeaderboardEntry" },
+      "description": "Opt-in public leaderboard summary with no email or private PII."
+    }
+  }
+}
