@@ -1,4 +1,4 @@
-name: Build Debug APK
+name: Build Release APK
 
 on:
   push:
@@ -52,36 +52,71 @@ jobs:
               printf '%s' "$GOOGLE_SERVICES_JSON" > app/google-services.json
               echo "Restored app/google-services.json from GitHub Secret."
             else
-              echo "::error::app/google-services.json is missing! Add it as a repository secret named GOOGLE_SERVICES_JSON (Settings -> Secrets and variables -> Actions) or upload app/google-services.json into your private repo."
+              echo "::error::app/google-services.json is missing! Add it as a repository secret named GOOGLE_SERVICES_JSON (Settings -> Secrets and variables -> Actions)."
               exit 1
             fi
           fi
 
-      - name: Prepare debug keystore
+      - name: Cache release keystore (fallback)
+        uses: actions/cache@v4
+        with:
+          path: .ci-release-keystore
+          key: kings-classes-release-keystore-v1
+
+      - name: Prepare release signing keystore
+        env:
+          RELEASE_KEYSTORE_BASE64: ${{ secrets.RELEASE_KEYSTORE_BASE64 }}
+          RELEASE_STORE_PASSWORD: ${{ secrets.RELEASE_STORE_PASSWORD }}
+          RELEASE_KEY_PASSWORD: ${{ secrets.RELEASE_KEY_PASSWORD }}
         run: |
-          if [ ! -f debug.keystore ]; then
-            if [ -f debug.keystore.base64 ]; then
-              tr -d '\r\n ' < debug.keystore.base64 | base64 -d > debug.keystore
-              echo "Decoded project debug.keystore.base64 (keeps Firebase Google Sign-In working)." >> "$GITHUB_STEP_SUMMARY"
-            else
-              keytool -genkeypair -v -keystore debug.keystore -alias androiddebugkey \
-                -storepass android -keypass android -keyalg RSA -keysize 2048 -validity 10000 \
-                -dname "CN=Android Debug,O=Android,C=US"
-              {
-                echo "Generated a temporary debug keystore. Add this SHA-1 to Firebase Console for Google Sign-In:"
-                keytool -list -v -keystore debug.keystore -alias androiddebugkey -storepass android -keypass android | grep -E "SHA1:|SHA256:"
-              } >> "$GITHUB_STEP_SUMMARY"
-            fi
+          mkdir -p .ci-release-keystore
+          KEYSTORE_FILE=".ci-release-keystore/my-upload-key.jks"
+          PASS_FILE=".ci-release-keystore/storepass.txt"
+
+          if [ -n "$RELEASE_KEYSTORE_BASE64" ] && [ -n "$RELEASE_STORE_PASSWORD" ]; then
+            printf '%s' "$RELEASE_KEYSTORE_BASE64" | tr -d '\r\n ' | base64 -d > "$KEYSTORE_FILE"
+            STORE_PASS="$RELEASE_STORE_PASSWORD"
+            KEY_PASS="${RELEASE_KEY_PASSWORD:-$RELEASE_STORE_PASSWORD}"
+            echo "Using release keystore from GitHub Secrets." >> "$GITHUB_STEP_SUMMARY"
+          elif [ -f "$KEYSTORE_FILE" ] && [ -f "$PASS_FILE" ]; then
+            STORE_PASS="$(cat "$PASS_FILE")"
+            KEY_PASS="$STORE_PASS"
+            echo "Reused cached CI release keystore." >> "$GITHUB_STEP_SUMMARY"
+          else
+            STORE_PASS="$(openssl rand -hex 20)"
+            KEY_PASS="$STORE_PASS"
+            printf '%s' "$STORE_PASS" > "$PASS_FILE"
+            chmod 600 "$PASS_FILE"
+            keytool -genkeypair -v -keystore "$KEYSTORE_FILE" -alias upload \
+              -storepass "$STORE_PASS" -keypass "$KEY_PASS" \
+              -keyalg RSA -keysize 2048 -validity 10000 \
+              -dname "CN=King's Classes,O=Kathan Thakkar,C=US"
+            echo "Generated and cached a new CI release keystore (alias: upload)." >> "$GITHUB_STEP_SUMMARY"
           fi
 
-      - name: Build Debug APK
+          echo "::add-mask::$STORE_PASS"
+          echo "::add-mask::$KEY_PASS"
+          echo "KEYSTORE_PATH=$GITHUB_WORKSPACE/$KEYSTORE_FILE" >> "$GITHUB_ENV"
+          echo "STORE_PASSWORD=$STORE_PASS" >> "$GITHUB_ENV"
+          echo "KEY_PASSWORD=$KEY_PASS" >> "$GITHUB_ENV"
+
+          {
+            echo ""
+            echo "### Release signing fingerprints (add both in Firebase Console → Project Settings → Your Android app)"
+            echo '```'
+            keytool -list -v -keystore "$KEYSTORE_FILE" -alias upload -storepass "$STORE_PASS" | grep -E "SHA1:|SHA256:"
+            echo '```'
+            echo "Note: Release builds automatically use **reCAPTCHA Enterprise App Check** (no debug token needed)."
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Build Release APK
         run: |
           chmod +x gradlew
-          ./gradlew :app:assembleDebug --no-configuration-cache -Dorg.gradle.jvmargs="-Xmx3g -Dfile.encoding=UTF-8" --no-daemon
+          ./gradlew :app:assembleRelease --no-configuration-cache -Dorg.gradle.jvmargs="-Xmx3g -Dfile.encoding=UTF-8" --no-daemon
 
-      - name: Upload APK artifact
+      - name: Upload Release APK artifact
         uses: actions/upload-artifact@v4
         with:
-          name: kings-classes-debug-apk
-          path: app/build/outputs/apk/debug/app-debug.apk
+          name: kings-classes-release-apk
+          path: app/build/outputs/apk/release/app-release.apk
           if-no-files-found: error
