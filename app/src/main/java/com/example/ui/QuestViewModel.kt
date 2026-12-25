@@ -102,8 +102,10 @@ data class QuestUiState(
     val isBuyingExtraCall: Boolean = false,
     val hapticsEnabled: Boolean = true,
     val reminderEnabled: Boolean = false,
+    val battleAlertsEnabled: Boolean = true,
     val reminderHour: Int = 19,
-    val reminderMinute: Int = 0
+    val reminderMinute: Int = 0,
+    val popupBattleInvite: FriendBattle? = null
 ) {
     val myUid: String
         get() = profile.userId
@@ -205,6 +207,7 @@ class QuestViewModel(
                 personalApiKeyMasked = AiSettingsStore.maskedKeyLabel(key),
                 hapticsEnabled = HapticFeedbackHelper.isEnabled(appContext),
                 reminderEnabled = ReminderManager.isEnabled(appContext),
+                battleAlertsEnabled = ReminderManager.isBattleAlertsEnabled(appContext),
                 reminderHour = ReminderManager.getHour(appContext),
                 reminderMinute = ReminderManager.getMinute(appContext)
             )
@@ -212,6 +215,8 @@ class QuestViewModel(
     )
     val uiState: StateFlow<QuestUiState> = _uiState.asStateFlow()
     private val settlingBattleIds = mutableSetOf<String>()
+    private val dismissedPopupBattleIds = mutableSetOf<String>()
+    private var pendingBattleIdFromIntent: String? = null
 
     init {
         ReminderManager.ensureChannel(appContext)
@@ -403,7 +408,55 @@ class QuestViewModel(
                     Log.e(VM_TAG, "Battles stream error", root)
                 }
                 .collect { list ->
-                    _uiState.update { it.copy(battles = list) }
+                    val uid = _uiState.value.myUid.ifBlank { Firebase.auth.currentUser?.uid.orEmpty() }
+                    val incoming = if (uid.isBlank()) emptyList() else list.filter {
+                        (it.status == "LOBBY" || it.status == "CHALLENGED") &&
+                            it.opponentId == uid &&
+                            !it.opponentReady
+                    }
+
+                    // Send high-priority Android notification for any new incoming battle challenge
+                    if (_uiState.value.battleAlertsEnabled) {
+                        incoming.forEach { battle ->
+                            if (!ReminderManager.hasNotifiedBattle(appContext, battle.id)) {
+                                ReminderManager.markBattleNotified(appContext, battle.id)
+                                ReminderManager.showBattleInviteNotification(
+                                    context = appContext,
+                                    battleId = battle.id,
+                                    challengerName = battle.challengerName.ifBlank { "A friend" },
+                                    docTitle = battle.docTitle.ifBlank { "Study Deck" }
+                                )
+                                HapticFeedbackHelper.tap(appContext)
+                            }
+                        }
+                    }
+
+                    // Handle deep-link intent when user taps the battle notification
+                    val targetIntentId = pendingBattleIdFromIntent
+                    val openFromIntent = if (!targetIntentId.isNullOrBlank()) {
+                        list.firstOrNull { it.id == targetIntentId && it.status != "DECLINED" }
+                    } else null
+                    if (openFromIntent != null) {
+                        pendingBattleIdFromIntent = null
+                        ReminderManager.cancelBattleNotification(appContext, openFromIntent.id)
+                        dismissedPopupBattleIds.add(openFromIntent.id)
+                    }
+
+                    _uiState.update { cur ->
+                        val activeBattleId = (cur.overlay as? QuestOverlay.FriendBattleOverlay)?.battleId
+                        val nextPopup = incoming.firstOrNull {
+                            it.id !in dismissedPopupBattleIds && it.id != activeBattleId
+                        }
+                        cur.copy(
+                            battles = list,
+                            popupBattleInvite = if (openFromIntent != null) null else nextPopup,
+                            overlay = if (openFromIntent != null) {
+                                QuestOverlay.FriendBattleOverlay(openFromIntent.id)
+                            } else {
+                                cur.overlay
+                            }
+                        )
+                    }
                     refreshDailyReminderCopy()
                     settlePendingBattles(list)
                 }
@@ -494,16 +547,19 @@ class QuestViewModel(
                 return@launch
             }
 
-            val statusLabel = if (extracted.isScannedLikely && extracted.samplePageBitmaps.isNotEmpty()) {
-                "Scanned PDF detected — running AI Vision OCR & topic analysis..."
-            } else {
-                "Analyzing chapters & topics with Gemini..."
+            val statusLabel = when {
+                extracted.rawPdfBytes != null -> "Reading full PDF directly with Gemini..."
+                extracted.needsAiExtraction && extracted.samplePageBitmaps.isNotEmpty() ->
+                    "Scanned or complex PDF detected — running AI Vision OCR..."
+                else -> "Analyzing chapters & topics with Gemini..."
             }
             _uiState.update { it.copy(uploadStatusText = statusLabel) }
 
             val analysisRes = aiRepository.analyzeDocument(
                 title = extracted.title,
                 extractedText = extracted.extractedText,
+                pdfBytes = extracted.rawPdfBytes,
+                isLocalTextUnreadable = extracted.isTextUnreadable,
                 scannedPages = extracted.samplePageBitmaps
             )
 
@@ -522,16 +578,30 @@ class QuestViewModel(
             }
             recordQuotaUsageIfNeeded()
 
-            val finalText = buildString {
-                if (extracted.extractedText.isNotBlank()) append(extracted.extractedText)
-                if (analysis.ocrText.isNotBlank()) {
-                    if (isNotEmpty()) append("\n\n")
-                    append(analysis.ocrText)
-                }
+            val ocrWords = if (analysis.ocrText.isBlank()) 0 else analysis.ocrText.split(Regex("\\s+")).size
+            val finalText = when {
+                // When Gemini read the real PDF/pages directly, prefer its clean transcription over naive
+                // stream-parser text (which often drops tables or emits CIDFont gibberish).
+                (extracted.rawPdfBytes != null || extracted.needsAiExtraction) && ocrWords >= 25 -> analysis.ocrText
+                !extracted.isTextUnreadable && extracted.extractedText.isNotBlank() && analysis.ocrText.isNotBlank() ->
+                    if (ocrWords >= extracted.wordCount / 2) analysis.ocrText else "${extracted.extractedText}\n\n${analysis.ocrText}"
+                !extracted.isTextUnreadable && extracted.extractedText.isNotBlank() -> extracted.extractedText
+                analysis.ocrText.isNotBlank() -> analysis.ocrText
+                else -> ""
             }.trim()
 
             val finalWords = if (finalText.isBlank()) 0 else finalText.split(Regex("\\s+")).size
-            val finalStatus = if (extracted.isScannedLikely && analysis.ocrText.isNotBlank()) {
+            if (finalWords < 20 || !PdfTextExtractor.isReadableText(finalText) || analysis.topics.isEmpty()) {
+                _uiState.update {
+                    it.copy(
+                        isUploadingPdf = false,
+                        uploadStatusText = "",
+                        bannerError = "Could not read enough clear text from \"${extracted.title}\". Please try a clearer or smaller PDF (under 15 MB)."
+                    )
+                }
+                return@launch
+            }
+            val finalStatus = if (extracted.needsAiExtraction && analysis.ocrText.isNotBlank()) {
                 DocumentStatus.SCANNED_NEEDS_OCR
             } else {
                 DocumentStatus.READY
@@ -675,13 +745,24 @@ class QuestViewModel(
                 )
             }
 
+            val docTopicSet = docs.flatMap { it.detectedTopics + it.selectedTopics }
+                .map { it.trim().lowercase() }
+                .toSet()
+            val scopedWeakTopics = state.weakTopics
+                .map { it.topicName }
+                .filter { topic ->
+                    val lower = topic.trim().lowercase()
+                    targetDocId.isBlank() || lower in docTopicSet || docTopicSet.any { it.contains(lower) || lower.contains(it) }
+                }
+                .take(5)
+
             val qRes = aiRepository.generateQuizQuestions(
                 mode = mode,
                 difficulty = difficulty,
                 questionCount = count,
                 documents = docs,
                 selectedTopics = topics,
-                weakTopics = state.weakTopics.map { it.topicName }.take(5),
+                weakTopics = scopedWeakTopics,
                 recentPrompts = state.recentQuestionPrompts
             )
             qRes.onSuccess { questions ->
@@ -823,9 +904,16 @@ class QuestViewModel(
 
     // --- Avatar Cosmetics ---
 
-    fun saveAvatarLoadout(skin: String, hair: String, outfit: String, accessory: String, background: String) {
+    fun saveAvatarLoadout(
+        gender: String,
+        skin: String,
+        hair: String,
+        outfit: String,
+        accessory: String,
+        background: String
+    ) {
         viewModelScope.launch {
-            repository.saveAvatarLoadout(skin, hair, outfit, accessory, background, _uiState.value.profile)
+            repository.saveAvatarLoadout(gender, skin, hair, outfit, accessory, background, _uiState.value.profile)
                 .onSuccess {
                     HapticFeedbackHelper.tap(appContext)
                     _uiState.update { it.copy(bannerMessage = "Avatar appearance saved!") }
@@ -1112,6 +1200,7 @@ class QuestViewModel(
     fun challengeFriendToBattle(
         friendUid: String,
         friendName: String,
+        friendGender: String = "BOY",
         friendOutfit: String,
         friendAccessory: String,
         friendBackground: String,
@@ -1145,6 +1234,7 @@ class QuestViewModel(
                     myProfile = state.profile,
                     friendUid = friendUid,
                     friendName = friendName,
+                    friendGender = friendGender,
                     friendOutfit = friendOutfit,
                     friendAccessory = friendAccessory,
                     friendBackground = friendBackground,
@@ -1259,13 +1349,61 @@ class QuestViewModel(
         }
     }
 
+    fun handleNotificationBattleIntent(battleId: String?) {
+        val clean = battleId?.trim().orEmpty()
+        if (clean.isBlank()) return
+        val existing = _uiState.value.battles.firstOrNull { it.id == clean && it.status != "DECLINED" }
+        if (existing != null) {
+            ReminderManager.cancelBattleNotification(appContext, existing.id)
+            dismissedPopupBattleIds.add(existing.id)
+            _uiState.update {
+                it.copy(
+                    popupBattleInvite = null,
+                    overlay = QuestOverlay.FriendBattleOverlay(existing.id)
+                )
+            }
+        } else {
+            pendingBattleIdFromIntent = clean
+        }
+    }
+
+    fun dismissBattlePopup(battleId: String) {
+        dismissedPopupBattleIds.add(battleId)
+        _uiState.update { cur ->
+            cur.copy(popupBattleInvite = if (cur.popupBattleInvite?.id == battleId) null else cur.popupBattleInvite)
+        }
+    }
+
+    fun setBattleAlertsEnabled(enabled: Boolean) {
+        ReminderManager.setBattleAlertsEnabled(appContext, enabled)
+        _uiState.update {
+            it.copy(
+                battleAlertsEnabled = enabled,
+                bannerMessage = if (enabled) "Battle challenge alerts turned on." else "Battle challenge alerts turned off."
+            )
+        }
+        HapticFeedbackHelper.tap(appContext)
+    }
+
     fun acceptAndOpenBattle(battle: FriendBattle) {
         HapticFeedbackHelper.tap(appContext)
-        _uiState.update { it.copy(overlay = QuestOverlay.FriendBattleOverlay(battle.id)) }
+        ReminderManager.cancelBattleNotification(appContext, battle.id)
+        dismissedPopupBattleIds.add(battle.id)
+        _uiState.update {
+            it.copy(
+                popupBattleInvite = null,
+                overlay = QuestOverlay.FriendBattleOverlay(battle.id)
+            )
+        }
     }
 
     fun declineBattle(battle: FriendBattle) {
         HapticFeedbackHelper.tap(appContext)
+        ReminderManager.cancelBattleNotification(appContext, battle.id)
+        dismissedPopupBattleIds.add(battle.id)
+        _uiState.update { cur ->
+            cur.copy(popupBattleInvite = if (cur.popupBattleInvite?.id == battle.id) null else cur.popupBattleInvite)
+        }
         viewModelScope.launch {
             repository.declineBattle(battle.id)
                 .onSuccess { _uiState.update { it.copy(bannerMessage = "Battle declined.") } }

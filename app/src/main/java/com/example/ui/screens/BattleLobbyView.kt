@@ -128,6 +128,7 @@ fun BattleLobbyView(
                         studyChoice = myChoice,
                         skin = myProfile.equippedSkin,
                         hair = myProfile.equippedHair,
+                        gender = myProfile.avatarGender,
                         modifier = Modifier.weight(1f)
                     )
 
@@ -162,6 +163,7 @@ fun BattleLobbyView(
                         background = battle.rivalBackground(myUid),
                         ready = rivalReady,
                         studyChoice = rivalChoice,
+                        gender = battle.rivalGender(myUid),
                         modifier = Modifier.weight(1f)
                     )
                 }
@@ -501,7 +503,8 @@ private fun LobbyPlayerChip(
     studyChoice: String,
     modifier: Modifier = Modifier,
     skin: String = "skin_warm",
-    hair: String = "hair_scout"
+    hair: String = "hair_scout",
+    gender: String = "BOY"
 ) {
     Column(
         modifier = modifier,
@@ -514,7 +517,8 @@ private fun LobbyPlayerChip(
             outfitId = outfit,
             accessoryId = accessory,
             backgroundId = background,
-            size = 52.dp
+            size = 52.dp,
+            gender = gender
         )
         Text(
             text = name,

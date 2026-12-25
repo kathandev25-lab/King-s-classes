@@ -57,6 +57,7 @@ service cloud.firestore {
         data.get('totalCorrectAnswers', 0) is int && data.get('totalCorrectAnswers', 0) >= 0 &&
         data.get('totalLearningSeconds', 0) is int && data.get('totalLearningSeconds', 0) >= 0 &&
         data.get('bossesDefeated', 0) is int && data.get('bossesDefeated', 0) >= 0 &&
+        data.get('avatarGender', 'BOY') in ['BOY', 'GIRL'] &&
         (!('unlockedAchievements' in data) || isStringListBounded(data.unlockedAchievements, 50)) &&
         (!('ownedCosmetics' in data) || isStringListBounded(data.ownedCosmetics, 100)) &&
         (!('streakHistory' in data) || isStringListBounded(data.streakHistory, 366)) &&
@@ -152,6 +153,7 @@ service cloud.firestore {
         data.weeklyXp is int && data.weeklyXp >= 0 && data.weeklyXp <= 10000000 &&
         data.level is int && data.level >= 1 && data.level <= 200 &&
         data.currentStreak is int && data.currentStreak >= 0 && data.currentStreak <= 5000 &&
+        data.get('avatarGender', 'BOY') in ['BOY', 'GIRL'] &&
         (!('equippedOutfit' in data) || isStringBounded(data.equippedOutfit, 0, 40)) &&
         (!('equippedAccessory' in data) || isStringBounded(data.equippedAccessory, 0, 40)) &&
         (!('equippedBackground' in data) || isStringBounded(data.equippedBackground, 0, 40)) &&
@@ -187,6 +189,8 @@ service cloud.firestore {
         (!('recipientAccessory' in data) || isStringBounded(data.recipientAccessory, 0, 40)) &&
         (!('recipientBackground' in data) || isStringBounded(data.recipientBackground, 0, 40)) &&
         (!('recipientLevel' in data) || (data.recipientLevel is int && data.recipientLevel >= 1 && data.recipientLevel <= 200)) &&
+        data.get('requesterGender', 'BOY') in ['BOY', 'GIRL'] &&
+        data.get('recipientGender', 'BOY') in ['BOY', 'GIRL'] &&
         data.status in ['PENDING', 'ACCEPTED'] &&
         isValidTimestamp(data.createdAt) &&
         isValidTimestamp(data.updatedAt);
@@ -208,6 +212,8 @@ service cloud.firestore {
         (!('docTitle' in data) || isStringBounded(data.docTitle, 0, 140)) &&
         (!('studyDocId' in data) || isStringBounded(data.studyDocId, 0, 128)) &&
         (!('studyGuide' in data) || isStringBounded(data.studyGuide, 0, 6000)) &&
+        data.get('challengerGender', 'BOY') in ['BOY', 'GIRL'] &&
+        data.get('opponentGender', 'BOY') in ['BOY', 'GIRL'] &&
         data.status in ['LOBBY', 'CHALLENGED', 'IN_PROGRESS', 'COMPLETED', 'DECLINED'] &&
         (!('challengerReady' in data) || data.challengerReady is bool) &&
         (!('opponentReady' in data) || data.opponentReady is bool) &&
@@ -249,7 +255,7 @@ service cloud.firestore {
           'lastLeaderboardRewardWeek',
           'totalQuizzesCompleted',
           'totalQuestionsAnswered', 'totalCorrectAnswers', 'totalLearningSeconds',
-          'bossesDefeated', 'unlockedAchievements', 'equippedSkin', 'equippedHair',
+          'bossesDefeated', 'unlockedAchievements', 'avatarGender', 'equippedSkin', 'equippedHair',
           'equippedOutfit', 'equippedAccessory', 'equippedBackground', 'ownedCosmetics',
           'streakHistory', 'createdAt', 'updatedAt'
         ]) &&
@@ -270,7 +276,7 @@ service cloud.firestore {
           'lastLeaderboardRewardWeek',
           'totalQuizzesCompleted',
           'totalQuestionsAnswered', 'totalCorrectAnswers', 'totalLearningSeconds',
-          'bossesDefeated', 'unlockedAchievements', 'equippedSkin', 'equippedHair',
+          'bossesDefeated', 'unlockedAchievements', 'avatarGender', 'equippedSkin', 'equippedHair',
           'equippedOutfit', 'equippedAccessory', 'equippedBackground', 'ownedCosmetics',
           'streakHistory', 'updatedAt'
         ]);
@@ -418,7 +424,7 @@ service cloud.firestore {
         incoming().keys().hasAll(['userId', 'displayName', 'weeklyXp', 'level', 'currentStreak', 'updatedAt']) &&
         incoming().keys().hasOnly([
           'userId', 'displayName', 'weeklyXp', 'level', 'currentStreak',
-          'equippedOutfit', 'equippedAccessory', 'equippedBackground', 'updatedAt'
+          'avatarGender', 'equippedOutfit', 'equippedAccessory', 'equippedBackground', 'updatedAt'
         ]) &&
         isValidLeaderboardEntry(incoming(), userId);
       allow update: if isValidId(userId) && isOwner(userId) &&
@@ -426,7 +432,7 @@ service cloud.firestore {
         incoming().userId == existing().userId &&
         incoming().diff(existing()).affectedKeys().hasOnly([
           'displayName', 'weeklyXp', 'level', 'currentStreak',
-          'equippedOutfit', 'equippedAccessory', 'equippedBackground', 'updatedAt'
+          'avatarGender', 'equippedOutfit', 'equippedAccessory', 'equippedBackground', 'updatedAt'
         ]);
       allow delete: if isValidId(userId) && isOwner(userId);
     }
@@ -445,8 +451,8 @@ service cloud.firestore {
         ]) &&
         incoming().keys().hasOnly([
           'userIds', 'requesterId', 'recipientId',
-          'requesterName', 'requesterOutfit', 'requesterAccessory', 'requesterBackground', 'requesterLevel',
-          'recipientName', 'recipientOutfit', 'recipientAccessory', 'recipientBackground', 'recipientLevel',
+          'requesterName', 'requesterGender', 'requesterOutfit', 'requesterAccessory', 'requesterBackground', 'requesterLevel',
+          'recipientName', 'recipientGender', 'recipientOutfit', 'recipientAccessory', 'recipientBackground', 'recipientLevel',
           'status', 'createdAt', 'updatedAt'
         ]) &&
         isValidFriendship(incoming());
@@ -487,9 +493,9 @@ service cloud.firestore {
           'opponentFinished', 'opponentSettled', 'xpStake', 'createdAt', 'updatedAt'
         ]) &&
         incoming().keys().hasOnly([
-          'participantIds', 'challengerId', 'challengerName',
+          'participantIds', 'challengerId', 'challengerName', 'challengerGender',
           'challengerOutfit', 'challengerAccessory', 'challengerBackground',
-          'opponentId', 'opponentName',
+          'opponentId', 'opponentName', 'opponentGender',
           'opponentOutfit', 'opponentAccessory', 'opponentBackground',
           'docTitle', 'studyDocId', 'studyGuide', 'status',
           'challengerReady', 'opponentReady', 'challengerStudyChoice', 'opponentStudyChoice',

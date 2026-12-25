@@ -20,18 +20,75 @@ import java.util.Calendar
 object ReminderManager {
     private const val PREFS_NAME = "kings_classes_device_prefs"
     private const val KEY_ENABLED = "daily_reminder_enabled"
+    private const val KEY_BATTLE_ALERTS_ENABLED = "battle_alerts_enabled"
+    private const val KEY_NOTIF_PROMPTED = "notif_permission_prompted"
+    private const val KEY_NOTIFIED_BATTLES = "notified_battle_ids"
+    private const val KEY_NOTIFIED_UPDATE_TAG = "notified_update_tag"
     private const val KEY_HOUR = "daily_reminder_hour"
     private const val KEY_MINUTE = "daily_reminder_minute"
     private const val KEY_TITLE = "daily_reminder_title"
     private const val KEY_BODY = "daily_reminder_body"
 
     const val CHANNEL_ID = "kings_classes_daily_reminder"
+    const val BATTLE_CHANNEL_ID = "kings_classes_battle_alerts"
+    const val UPDATE_CHANNEL_ID = "kings_classes_app_updates"
+    const val EXTRA_BATTLE_ID = "extra_battle_id"
+    const val EXTRA_OPEN_UPDATE = "extra_open_update"
     private const val NOTIFICATION_ID = 4201
+    private const val UPDATE_NOTIFICATION_ID = 4205
     private const val ALARM_REQUEST_CODE = 4202
 
     fun isEnabled(context: Context): Boolean =
         context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
             .getBoolean(KEY_ENABLED, false)
+
+    fun isBattleAlertsEnabled(context: Context): Boolean =
+        context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .getBoolean(KEY_BATTLE_ALERTS_ENABLED, true) // Turned ON by default
+
+    fun setBattleAlertsEnabled(context: Context, enabled: Boolean) {
+        context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .edit()
+            .putBoolean(KEY_BATTLE_ALERTS_ENABLED, enabled)
+            .apply()
+    }
+
+    fun wasNotificationPermissionPrompted(context: Context): Boolean =
+        context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .getBoolean(KEY_NOTIF_PROMPTED, false)
+
+    fun markNotificationPermissionPrompted(context: Context) {
+        context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .edit()
+            .putBoolean(KEY_NOTIF_PROMPTED, true)
+            .apply()
+    }
+
+    fun hasNotifiedBattle(context: Context, battleId: String): Boolean {
+        val prefs = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        val raw = prefs.getStringSet(KEY_NOTIFIED_BATTLES, emptySet()) ?: emptySet()
+        return battleId in raw
+    }
+
+    fun markBattleNotified(context: Context, battleId: String) {
+        val prefs = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        val updated = (prefs.getStringSet(KEY_NOTIFIED_BATTLES, emptySet()) ?: emptySet())
+            .toMutableSet()
+        updated.add(battleId)
+        val trimmed = if (updated.size > 60) updated.toList().takeLast(60).toSet() else updated
+        prefs.edit().putStringSet(KEY_NOTIFIED_BATTLES, trimmed).apply()
+    }
+
+    fun getLastNotifiedUpdateTag(context: Context): String =
+        context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .getString(KEY_NOTIFIED_UPDATE_TAG, "") ?: ""
+
+    fun markUpdateNotified(context: Context, tagName: String) {
+        context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .edit()
+            .putString(KEY_NOTIFIED_UPDATE_TAG, tagName)
+            .apply()
+    }
 
     fun getHour(context: Context): Int =
         context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
@@ -94,6 +151,139 @@ object ReminderManager {
                 }
                 manager.createNotificationChannel(channel)
             }
+            if (manager.getNotificationChannel(BATTLE_CHANNEL_ID) == null) {
+                val battleChannel = NotificationChannel(
+                    BATTLE_CHANNEL_ID,
+                    "Battle Challenges",
+                    NotificationManager.IMPORTANCE_HIGH
+                ).apply {
+                    description = "Alerts when a friend challenges you to a 1v1 quiz battle."
+                    enableVibration(true)
+                    vibrationPattern = longArrayOf(0L, 120L, 80L, 120L)
+                }
+                manager.createNotificationChannel(battleChannel)
+            }
+            if (manager.getNotificationChannel(UPDATE_CHANNEL_ID) == null) {
+                val updateChannel = NotificationChannel(
+                    UPDATE_CHANNEL_ID,
+                    "App Updates",
+                    NotificationManager.IMPORTANCE_HIGH
+                ).apply {
+                    description = "Notifications when a new version of King's Classes is available."
+                }
+                manager.createNotificationChannel(updateChannel)
+            }
+        }
+    }
+
+    fun battleNotificationId(battleId: String): Int =
+        5000 + (battleId.hashCode() and 0x0FFF)
+
+    fun showBattleInviteNotification(
+        context: Context,
+        battleId: String,
+        challengerName: String,
+        docTitle: String
+    ) {
+        val app = context.applicationContext
+        if (!isBattleAlertsEnabled(app)) return
+        ensureChannel(app)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            val granted = ContextCompat.checkSelfPermission(
+                app,
+                Manifest.permission.POST_NOTIFICATIONS
+            ) == PackageManager.PERMISSION_GRANTED
+            if (!granted) return
+        }
+
+        val notifId = battleNotificationId(battleId)
+        val openIntent = Intent(app, MainActivity::class.java).apply {
+            flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP
+            putExtra(EXTRA_BATTLE_ID, battleId)
+        }
+        val contentPending = PendingIntent.getActivity(
+            app,
+            notifId,
+            openIntent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+
+        val cleanDoc = docTitle.ifBlank { "Study Deck" }
+        val title = "$challengerName challenged you to a battle!"
+        val body = "5-question speed quiz on \"$cleanDoc\" (±50 XP). Tap to join the lobby!"
+
+        val notification = NotificationCompat.Builder(app, BATTLE_CHANNEL_ID)
+            .setSmallIcon(R.mipmap.ic_launcher)
+            .setContentTitle(title)
+            .setContentText(body)
+            .setStyle(NotificationCompat.BigTextStyle().bigText(body))
+            .setPriority(NotificationCompat.PRIORITY_HIGH)
+            .setCategory(NotificationCompat.CATEGORY_EVENT)
+            .setVibrate(longArrayOf(0L, 120L, 80L, 120L))
+            .setAutoCancel(true)
+            .setContentIntent(contentPending)
+            .build()
+
+        runCatching {
+            NotificationManagerCompat.from(app).notify(notifId, notification)
+        }
+    }
+
+    fun cancelBattleNotification(context: Context, battleId: String) {
+        runCatching {
+            NotificationManagerCompat.from(context.applicationContext).cancel(battleNotificationId(battleId))
+        }
+    }
+
+    fun showAppUpdateNotification(
+        context: Context,
+        tagName: String,
+        versionLabel: String,
+        notesPreview: String
+    ) {
+        val app = context.applicationContext
+        ensureChannel(app)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            val granted = ContextCompat.checkSelfPermission(
+                app,
+                Manifest.permission.POST_NOTIFICATIONS
+            ) == PackageManager.PERMISSION_GRANTED
+            if (!granted) return
+        }
+
+        val openIntent = Intent(app, MainActivity::class.java).apply {
+            flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP
+            putExtra(EXTRA_OPEN_UPDATE, true)
+        }
+        val contentPending = PendingIntent.getActivity(
+            app,
+            UPDATE_NOTIFICATION_ID,
+            openIntent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+
+        val title = "King's Classes $versionLabel is available"
+        val body = notesPreview.ifBlank { "Tap to download and install the latest update right inside the app." }
+
+        val notification = NotificationCompat.Builder(app, UPDATE_CHANNEL_ID)
+            .setSmallIcon(R.mipmap.ic_launcher)
+            .setContentTitle(title)
+            .setContentText(body)
+            .setStyle(NotificationCompat.BigTextStyle().bigText(body))
+            .setPriority(NotificationCompat.PRIORITY_HIGH)
+            .setAutoCancel(true)
+            .setContentIntent(contentPending)
+            .build()
+
+        runCatching {
+            NotificationManagerCompat.from(app).notify(UPDATE_NOTIFICATION_ID, notification)
+            markUpdateNotified(app, tagName)
+        }
+    }
+
+    fun cancelUpdateNotification(context: Context) {
+        runCatching {
+            NotificationManagerCompat.from(context.applicationContext).cancel(UPDATE_NOTIFICATION_ID)
         }
     }
 

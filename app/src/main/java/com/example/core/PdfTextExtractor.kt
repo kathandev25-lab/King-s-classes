@@ -21,14 +21,19 @@ data class PdfExtractionResult(
     val extractedText: String,
     val wordCount: Int,
     val isScannedLikely: Boolean,
+    val isTextUnreadable: Boolean,
+    val rawPdfBytes: ByteArray?,
     val samplePageBitmaps: List<Bitmap>
-)
+) {
+    val needsAiExtraction: Boolean get() = isScannedLikely || isTextUnreadable
+}
 
 object PdfTextExtractor {
     private const val MAX_FILE_BYTES = 15L * 1024L * 1024L // 15 MB safety cap
+    private const val MAX_INLINE_PDF_BYTES = 6 * 1024 * 1024 // 6 MB direct Gemini PDF cap
     private const val MAX_EXTRACTED_CHARS = 160_000
-    private const val MAX_OCR_SAMPLE_PAGES = 3
-    private const val MAX_BITMAP_EDGE = 1024
+    private const val MAX_OCR_SAMPLE_PAGES = 10
+    private const val MAX_BITMAP_EDGE = 960
 
     suspend fun extract(context: Context, uri: Uri): Result<PdfExtractionResult> =
         withContext(Dispatchers.IO) {
@@ -55,11 +60,11 @@ object PdfTextExtractor {
                     throw IllegalArgumentException("Selected file is not a valid PDF document.")
                 }
 
-                // Write to a temporary cache file so PdfRenderer can inspect page count & render bitmaps for OCR
+                // Write to a temporary cache file so PdfRenderer can inspect page count & render bitmaps if needed
                 val tempFile = File.createTempFile("ql_pdf_", ".pdf", context.cacheDir)
                 try {
                     FileOutputStream(tempFile).use { it.write(rawBytes) }
-                    val pageCount = countPages(tempFile)
+                    val pageCount = maxOf(1, countPages(tempFile))
                     val extracted = extractTextFromPdfBytes(rawBytes)
                         .replace(Regex("[ \\t\\x0B\\f]+"), " ")
                         .replace(Regex("\\n{3,}"), "\n\n")
@@ -67,11 +72,15 @@ object PdfTextExtractor {
                         .take(MAX_EXTRACTED_CHARS)
 
                     val words = if (extracted.isBlank()) 0 else extracted.split(Regex("\\s+")).size
-                    val minExpectedWords = maxOf(18, pageCount * 12)
+                    val minExpectedWords = maxOf(25, pageCount * 20)
                     val isScanned = words < minExpectedWords
+                    val isUnreadable = words > 0 && !isReadableText(extracted)
 
-                    val bitmaps = if (isScanned && pageCount > 0) {
-                        renderSamplePages(tempFile, minOf(pageCount, MAX_OCR_SAMPLE_PAGES))
+                    // Prefer sending the actual PDF bytes directly to Gemini (<= 6 MB) so custom textbook
+                    // fonts, Identity-H CMaps, tables, captions, and scanned pages are read faithfully.
+                    val attachRawPdf = rawBytes.size <= MAX_INLINE_PDF_BYTES
+                    val bitmaps = if (!attachRawPdf && (isScanned || isUnreadable || words < pageCount * 90)) {
+                        renderSpreadPages(tempFile, pageCount, MAX_OCR_SAMPLE_PAGES)
                     } else {
                         emptyList()
                     }
@@ -88,10 +97,12 @@ object PdfTextExtractor {
                     PdfExtractionResult(
                         fileName = fileName.take(160),
                         title = cleanTitle,
-                        pageCount = maxOf(1, pageCount),
+                        pageCount = pageCount,
                         extractedText = extracted,
                         wordCount = words,
                         isScannedLikely = isScanned,
+                        isTextUnreadable = isUnreadable,
+                        rawPdfBytes = if (attachRawPdf) rawBytes else null,
                         samplePageBitmaps = bitmaps
                     )
                 } finally {
@@ -99,6 +110,61 @@ object PdfTextExtractor {
                 }
             }
         }
+
+    /**
+     * Heuristic check to catch broken CIDFont/Identity-H/font-encoded gibberish that naive
+     * stream extraction sometimes produces instead of real prose.
+     */
+    fun isReadableText(text: String): Boolean {
+        val trimmed = text.trim()
+        if (trimmed.length < 40) return false
+        val tokens = trimmed.split(Regex("\\s+")).filter { it.isNotEmpty() }
+        if (tokens.size < 8) return false
+
+        val vowelRegex = Regex("[aeiouyAEIOUY\\u00C0-\\u024F]")
+        var realWordCount = 0
+        var singleCharCount = 0
+        var totalTokenLen = 0
+        var sampleCount = 0
+
+        for (rawTok in tokens) {
+            if (sampleCount >= 400) break
+            val tok = rawTok.trim('.', ',', ';', ':', '!', '?', '(', ')', '[', ']', '"', '\'', '-', '—', '/')
+            if (tok.isEmpty()) continue
+            sampleCount++
+            totalTokenLen += tok.length
+            if (tok.length == 1 && !tok[0].isDigit()) {
+                singleCharCount++
+            }
+            val letterCount = tok.count { it.isLetter() }
+            val digitCount = tok.count { it.isDigit() }
+            val looksLikeWord = when {
+                digitCount == tok.length -> true
+                tok.length >= 2 && letterCount.toFloat() / tok.length >= 0.72f -> {
+                    tok.length <= 2 || vowelRegex.containsMatchIn(tok)
+                }
+                else -> false
+            }
+            if (looksLikeWord) realWordCount++
+        }
+
+        if (sampleCount < 6) return false
+        val realRatio = realWordCount.toFloat() / sampleCount
+        val singleCharRatio = singleCharCount.toFloat() / sampleCount
+        val avgLen = totalTokenLen.toFloat() / sampleCount
+
+        val sampleChars = trimmed.take(4000)
+        val garbageChars = sampleChars.count { ch ->
+            !ch.isLetterOrDigit() && !ch.isWhitespace() &&
+                ch !in ".,;:!?()-—/'\"%°+&=*[]{}•–"
+        }
+        val garbageRatio = garbageChars.toFloat() / maxOf(1, sampleChars.length)
+
+        return realRatio >= 0.58f &&
+            singleCharRatio <= 0.30f &&
+            garbageRatio <= 0.08f &&
+            avgLen in 2.3f..16.0f
+    }
 
     private fun queryDisplayName(context: Context, uri: Uri): String? = runCatching {
         context.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)
@@ -113,11 +179,21 @@ object PdfTextExtractor {
         }
     }.getOrDefault(1)
 
-    private fun renderSamplePages(file: File, count: Int): List<Bitmap> = runCatching {
+    private fun renderSpreadPages(file: File, pageCount: Int, maxPages: Int): List<Bitmap> = runCatching {
         val result = mutableListOf<Bitmap>()
         ParcelFileDescriptor.open(file, ParcelFileDescriptor.MODE_READ_ONLY).use { pfd ->
             PdfRenderer(pfd).use { renderer ->
-                for (i in 0 until minOf(count, renderer.pageCount)) {
+                val total = renderer.pageCount.coerceAtMost(pageCount)
+                if (total <= 0) return@use
+                val targetCount = minOf(total, maxPages)
+                val indices = if (total <= targetCount) {
+                    (0 until total).toList()
+                } else {
+                    (0 until targetCount).map { i ->
+                        ((i.toFloat() * (total - 1)) / maxOf(1, targetCount - 1)).toInt()
+                    }.distinct()
+                }
+                for (i in indices) {
                     renderer.openPage(i).use { page ->
                         val scale = minOf(
                             MAX_BITMAP_EDGE.toFloat() / maxOf(1, page.width),

@@ -276,6 +276,7 @@ class QuestRepository(private val db: FirebaseFirestore) {
                     "totalLearningSeconds" to 0L,
                     "bossesDefeated" to 0L,
                     "unlockedAchievements" to emptyList<String>(),
+                    "avatarGender" to "BOY",
                     "equippedSkin" to "skin_warm",
                     "equippedHair" to "hair_scout",
                     "equippedOutfit" to "outfit_emerald",
@@ -294,6 +295,7 @@ class QuestRepository(private val db: FirebaseFirestore) {
                         weeklyXp = 0L,
                         level = 1L,
                         streak = 0L,
+                        gender = "BOY",
                         outfit = "outfit_emerald",
                         accessory = "acc_none",
                         background = "bg_twilight"
@@ -378,6 +380,7 @@ class QuestRepository(private val db: FirebaseFirestore) {
                     weeklyXp = currentProfile.totalXp,
                     level = currentProfile.level,
                     streak = currentProfile.currentStreak,
+                    gender = currentProfile.avatarGender,
                     outfit = currentProfile.equippedOutfit,
                     accessory = currentProfile.equippedAccessory,
                     background = currentProfile.equippedBackground
@@ -398,10 +401,12 @@ class QuestRepository(private val db: FirebaseFirestore) {
         weeklyXp: Long,
         level: Long,
         streak: Long,
+        gender: String = "BOY",
         outfit: String,
         accessory: String,
         background: String
     ) {
+        val safeGender = if (gender.equals("GIRL", ignoreCase = true)) "GIRL" else "BOY"
         val lbRef = db.collection("leaderboard").document(uid)
         val payload = mapOf(
             "userId" to uid,
@@ -409,6 +414,7 @@ class QuestRepository(private val db: FirebaseFirestore) {
             "weeklyXp" to weeklyXp.coerceAtLeast(0L),
             "level" to level.coerceIn(1L, 200L),
             "currentStreak" to streak.coerceAtLeast(0L),
+            "avatarGender" to safeGender,
             "equippedOutfit" to outfit.take(40),
             "equippedAccessory" to accessory.take(40),
             "equippedBackground" to background.take(40),
@@ -485,6 +491,29 @@ class QuestRepository(private val db: FirebaseFirestore) {
                 "updatedAt" to FieldValue.serverTimestamp()
             )
             ref.set(payload).await()
+
+            // Unlock PDF bookworm achievements
+            runCatching {
+                val docCount = userDoc(uid).collection("documents").get().await().size()
+                val pSnap = userDoc(uid).get().await()
+                val curAch = (pSnap.get("unlockedAchievements") as? List<*>)
+                    ?.mapNotNull { it as? String }
+                    ?.toMutableSet() ?: mutableSetOf()
+                val beforeSize = curAch.size
+                if (docCount >= 1) curAch.add("bookworm_1")
+                if (docCount >= 3) curAch.add("bookworm_3")
+                if (docCount >= 5) curAch.add("bookworm")
+                if (docCount >= 10) curAch.add("bookworm_10")
+                if (docCount >= 20) curAch.add("bookworm_20")
+                if (curAch.size != beforeSize) {
+                    userDoc(uid).update(
+                        mapOf(
+                            "unlockedAchievements" to curAch.toList().take(50),
+                            "updatedAt" to FieldValue.serverTimestamp()
+                        )
+                    ).await()
+                }
+            }
 
             // Seed topicMastery nodes for skill tree
             safeSelected.forEachIndexed { idx, topic ->
@@ -730,18 +759,68 @@ class QuestRepository(private val db: FirebaseFirestore) {
             }
 
             val practicedTopicsCount = (existingTopics.filter { it.attempts > 0L }.map { it.topicName } + topicStats.keys).distinct().size
+            val masteredTopicsCount = existingTopics.count { it.stage == TopicStage.MASTERED.name }
+            val finalCoins = (currentProfile.coins + coinsEarned + (milestoneHit?.bonusCoins ?: 0L)).coerceAtMost(GameCatalog.MAX_COINS)
+
+            // Quizzes completed
             unlockIf(totalQuizzes >= 1L, "first_quiz")
+            unlockIf(totalQuizzes >= 5L, "quizzes_5")
+            unlockIf(totalQuizzes >= 10L, "quizzes_10")
+            unlockIf(totalQuizzes >= 25L, "quizzes_25")
+            unlockIf(totalQuizzes >= 50L, "quizzes_50")
+            unlockIf(totalQuizzes >= 100L, "dedicated_100")
+            unlockIf(totalQuizzes >= 250L, "quizzes_250")
+            // Accuracy
             unlockIf(perfect, "perfect_score")
+            // Streaks
+            unlockIf(newStreak >= 3L, "streak_3")
             unlockIf(newStreak >= 7L, "streak_7")
+            unlockIf(newStreak >= 14L, "streak_14")
+            unlockIf(newStreak >= 30L, "streak_30")
+            unlockIf(newStreak >= 60L, "streak_60")
+            unlockIf(newStreak >= 100L, "streak_100")
+            unlockIf(newStreak >= 365L, "streak_365")
+            // PDFs
+            unlockIf(existingDocsCount >= 1, "bookworm_1")
+            unlockIf(existingDocsCount >= 3, "bookworm_3")
             unlockIf(existingDocsCount >= 5, "bookworm")
+            unlockIf(existingDocsCount >= 10, "bookworm_10")
+            unlockIf(existingDocsCount >= 20, "bookworm_20")
+            // Topics explored & mastered
             unlockIf(practicedTopicsCount >= 5, "explorer")
+            unlockIf(practicedTopicsCount >= 15, "explorer_15")
+            unlockIf(practicedTopicsCount >= 30, "explorer_30")
+            unlockIf(masteredTopicsCount >= 1, "master_topic_1")
+            unlockIf(masteredTopicsCount >= 5, "master_topic_5")
+            unlockIf(masteredTopicsCount >= 15, "master_topic_15")
+            // Bosses
             unlockIf(bossDefeated || totalBosses >= 1L, "boss_slayer")
+            unlockIf(totalBosses >= 3L, "boss_3")
+            unlockIf(totalBosses >= 10L, "boss_10")
+            unlockIf(totalBosses >= 25L, "boss_25")
+            // RPG Levels
             unlockIf(newLevel >= 5L, "level_5")
             unlockIf(newLevel >= 10L, "level_10")
-            unlockIf(totalQuizzes >= 100L, "dedicated_100")
+            unlockIf(newLevel >= 20L, "level_20")
+            unlockIf(newLevel >= 30L, "level_30")
+            unlockIf(newLevel >= 40L, "level_40")
+            unlockIf(newLevel >= 50L, "level_50")
+            // Questions answered & correct
+            unlockIf(totalQ >= 50L, "questions_50")
+            unlockIf(totalQ >= 250L, "questions_250")
+            unlockIf(totalQ >= 500L, "questions_500")
+            unlockIf(totalQ >= 1000L, "questions_1000")
+            unlockIf(totalCorrect >= 100L, "correct_100")
+            unlockIf(totalCorrect >= 500L, "correct_500")
+            // Total XP
+            unlockIf(newXp >= 1000L, "xp_1000")
+            unlockIf(newXp >= 5000L, "xp_5000")
+            unlockIf(newXp >= 20000L, "xp_20000")
+            // Cosmetics & Coins
+            unlockIf(owned.size >= 10, "collector_10")
             unlockIf(owned.size >= 15, "collector")
-
-            val finalCoins = (currentProfile.coins + coinsEarned + (milestoneHit?.bonusCoins ?: 0L)).coerceAtMost(GameCatalog.MAX_COINS)
+            unlockIf(owned.size >= 25, "collector_25")
+            unlockIf(finalCoins >= 500L, "coins_500")
 
             // Write immutable session record & XP transaction ledger + update profile & daily activity
             val batch = db.batch()
@@ -921,6 +1000,7 @@ class QuestRepository(private val db: FirebaseFirestore) {
                         weeklyXp = newXp,
                         level = newLevel,
                         streak = newStreak,
+                        gender = currentProfile.avatarGender,
                         outfit = currentProfile.equippedOutfit,
                         accessory = currentProfile.equippedAccessory,
                         background = currentProfile.equippedBackground
@@ -1019,14 +1099,30 @@ class QuestRepository(private val db: FirebaseFirestore) {
                     "createdAt" to FieldValue.serverTimestamp()
                 )
             )
+            val nextCoins = (currentProfile.coins + coins).coerceAtMost(GameCatalog.MAX_COINS)
+            val unlocked = currentProfile.unlockedAchievements.toMutableSet()
+            if (owned.size >= 10) unlocked.add("collector_10")
+            if (owned.size >= 15) unlocked.add("collector")
+            if (owned.size >= 25) unlocked.add("collector_25")
+            if (nextCoins >= 500L) unlocked.add("coins_500")
+            if (newXp >= 1000L) unlocked.add("xp_1000")
+            if (newXp >= 5000L) unlocked.add("xp_5000")
+            if (newXp >= 20000L) unlocked.add("xp_20000")
+            if (newLevel >= 5L) unlocked.add("level_5")
+            if (newLevel >= 10L) unlocked.add("level_10")
+            if (newLevel >= 20L) unlocked.add("level_20")
+            if (newLevel >= 30L) unlocked.add("level_30")
+            if (newLevel >= 40L) unlocked.add("level_40")
+            if (newLevel >= 50L) unlocked.add("level_50")
             batch.update(
                 userDoc(uid),
                 mapOf(
                     "totalXp" to newXp,
                     "level" to newLevel,
-                    "coins" to (currentProfile.coins + coins).coerceAtMost(GameCatalog.MAX_COINS),
+                    "coins" to nextCoins,
                     "dailyChestClaimedDate" to today,
                     "ownedCosmetics" to owned.toList().take(100),
+                    "unlockedAchievements" to unlocked.toList().take(50),
                     "updatedAt" to FieldValue.serverTimestamp()
                 )
             )
@@ -1139,6 +1235,7 @@ class QuestRepository(private val db: FirebaseFirestore) {
                         weeklyXp = newXp,
                         level = newLevel,
                         streak = currentProfile.currentStreak,
+                        gender = currentProfile.avatarGender,
                         outfit = currentProfile.equippedOutfit,
                         accessory = currentProfile.equippedAccessory,
                         background = currentProfile.equippedBackground
@@ -1169,6 +1266,7 @@ class QuestRepository(private val db: FirebaseFirestore) {
     // --- Avatar Cosmetics ---
 
     suspend fun saveAvatarLoadout(
+        gender: String,
         skin: String,
         hair: String,
         outfit: String,
@@ -1181,8 +1279,10 @@ class QuestRepository(private val db: FirebaseFirestore) {
             val uid = requireUserId()
             val ref = userDoc(uid)
             path = ref.path
+            val safeGender = if (gender.equals("GIRL", ignoreCase = true)) "GIRL" else "BOY"
             ref.update(
                 mapOf(
+                    "avatarGender" to safeGender,
                     "equippedSkin" to skin,
                     "equippedHair" to hair,
                     "equippedOutfit" to outfit,
@@ -1199,6 +1299,7 @@ class QuestRepository(private val db: FirebaseFirestore) {
                         weeklyXp = currentProfile.totalXp,
                         level = currentProfile.level,
                         streak = currentProfile.currentStreak,
+                        gender = safeGender,
                         outfit = outfit,
                         accessory = accessory,
                         background = background
@@ -1226,7 +1327,9 @@ class QuestRepository(private val db: FirebaseFirestore) {
             }
             val owned = (currentProfile.ownedCosmetics + item.id).distinct().take(100)
             val unlocked = currentProfile.unlockedAchievements.toMutableSet()
+            if (owned.size >= 10) unlocked.add("collector_10")
             if (owned.size >= 15) unlocked.add("collector")
+            if (owned.size >= 25) unlocked.add("collector_25")
             ref.update(
                 mapOf(
                     "coins" to currentProfile.coins - item.coinPrice,
@@ -1507,11 +1610,13 @@ class QuestRepository(private val db: FirebaseFirestore) {
                     "requesterId" to uid,
                     "recipientId" to targetId,
                     "requesterName" to myProfile.displayName.trim().take(60).ifBlank { "Learner" },
+                    "requesterGender" to (if (myProfile.avatarGender.equals("GIRL", true)) "GIRL" else "BOY"),
                     "requesterOutfit" to myProfile.equippedOutfit.take(40),
                     "requesterAccessory" to myProfile.equippedAccessory.take(40),
                     "requesterBackground" to myProfile.equippedBackground.take(40),
                     "requesterLevel" to myProfile.level.coerceIn(1L, 200L),
                     "recipientName" to target.displayName.trim().take(60).ifBlank { "Learner" },
+                    "recipientGender" to (if (target.avatarGender.equals("GIRL", true)) "GIRL" else "BOY"),
                     "recipientOutfit" to target.equippedOutfit.take(40),
                     "recipientAccessory" to target.equippedAccessory.take(40),
                     "recipientBackground" to target.equippedBackground.take(40),
@@ -1573,6 +1678,7 @@ class QuestRepository(private val db: FirebaseFirestore) {
         myProfile: UserProfile,
         friendUid: String,
         friendName: String,
+        friendGender: String = "BOY",
         friendOutfit: String,
         friendAccessory: String,
         friendBackground: String,
@@ -1601,11 +1707,13 @@ class QuestRepository(private val db: FirebaseFirestore) {
                     "participantIds" to sortedIds,
                     "challengerId" to uid,
                     "challengerName" to myProfile.displayName.trim().take(60).ifBlank { "Challenger" },
+                    "challengerGender" to (if (myProfile.avatarGender.equals("GIRL", true)) "GIRL" else "BOY"),
                     "challengerOutfit" to myProfile.equippedOutfit.take(40),
                     "challengerAccessory" to myProfile.equippedAccessory.take(40),
                     "challengerBackground" to myProfile.equippedBackground.take(40),
                     "opponentId" to friendUid,
                     "opponentName" to friendName.trim().take(60).ifBlank { "Friend" },
+                    "opponentGender" to (if (friendGender.equals("GIRL", true)) "GIRL" else "BOY"),
                     "opponentOutfit" to friendOutfit.take(40),
                     "opponentAccessory" to friendAccessory.take(40),
                     "opponentBackground" to friendBackground.take(40),
@@ -1930,11 +2038,25 @@ class QuestRepository(private val db: FirebaseFirestore) {
                 }
 
                 if (xpDelta != 0L) {
+                    val existingAch = (pSnap.get("unlockedAchievements") as? List<*>)
+                        ?.mapNotNull { it as? String }
+                        ?.toMutableSet() ?: currentProfile.unlockedAchievements.toMutableSet()
+                    if (xpDelta > 0L) existingAch.add("battle_victor")
+                    if (newXp >= 1000L) existingAch.add("xp_1000")
+                    if (newXp >= 5000L) existingAch.add("xp_5000")
+                    if (newXp >= 20000L) existingAch.add("xp_20000")
+                    if (newLevel >= 5L) existingAch.add("level_5")
+                    if (newLevel >= 10L) existingAch.add("level_10")
+                    if (newLevel >= 20L) existingAch.add("level_20")
+                    if (newLevel >= 30L) existingAch.add("level_30")
+                    if (newLevel >= 40L) existingAch.add("level_40")
+                    if (newLevel >= 50L) existingAch.add("level_50")
                     tx.update(
                         profileRef,
                         mapOf(
                             "totalXp" to newXp,
                             "level" to newLevel,
+                            "unlockedAchievements" to existingAch.toList().take(50),
                             "updatedAt" to FieldValue.serverTimestamp()
                         )
                     )
@@ -1958,6 +2080,7 @@ class QuestRepository(private val db: FirebaseFirestore) {
                         weeklyXp = newXp,
                         level = newLevel,
                         streak = currentProfile.currentStreak,
+                        gender = currentProfile.avatarGender,
                         outfit = currentProfile.equippedOutfit,
                         accessory = currentProfile.equippedAccessory,
                         background = currentProfile.equippedBackground

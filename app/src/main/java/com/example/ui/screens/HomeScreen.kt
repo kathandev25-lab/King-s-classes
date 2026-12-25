@@ -1,7 +1,9 @@
 package com.example.ui.screens
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -49,11 +51,13 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalInspectionMode
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import coil.compose.AsyncImage
 import com.example.R
 import com.example.data.DateUtils
 import com.example.data.GameCatalog
@@ -62,8 +66,10 @@ import com.example.ui.QuestOverlay
 import com.example.ui.QuestUiState
 import com.example.ui.components.AnimatedXpBar
 import com.example.ui.components.QuestAvatar
+import com.example.ui.components.StaggeredEntrance
 import com.example.ui.components.StatPill
 import com.example.ui.components.WeeklyActivityChart
+import com.example.ui.components.pulsingAccentBorder
 import com.example.ui.theme.HeartCrimson
 import com.example.ui.theme.StreakFlame
 
@@ -82,6 +88,11 @@ fun HomeScreen(
     val today = DateUtils.todayKey()
     val dailyDone = profile.dailyQuestDate == today && profile.dailyQuestDone
     val chestReady = dailyDone && profile.dailyChestClaimedDate != today
+    val heroPreviewPainter = if (LocalInspectionMode.current) {
+        painterResource(R.drawable.img_hero_academy)
+    } else {
+        null
+    }
 
     LazyColumn(
         modifier = modifier.fillMaxSize(),
@@ -104,7 +115,8 @@ fun HomeScreen(
                     size = 60.dp,
                     modifier = Modifier
                         .clickable { onOpenOverlay(QuestOverlay.AvatarStudio) }
-                        .testTag("home_avatar_button")
+                        .testTag("home_avatar_button"),
+                    gender = profile.avatarGender
                 )
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
@@ -179,32 +191,40 @@ fun HomeScreen(
 
         // 4. Primary Hero CTA: START DAILY QUEST
         item {
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(26.dp))
-            ) {
-                Image(
-                    painter = painterResource(id = R.drawable.img_hero_quest),
-                    contentDescription = "Daily Quest Banner",
-                    modifier = Modifier.matchParentSize(),
-                    contentScale = ContentScale.Crop
-                )
+            StaggeredEntrance(index = 1, offsetYPx = 18f) {
                 Box(
                     modifier = Modifier
-                        .matchParentSize()
-                        .background(
-                            Brush.linearGradient(
-                                colors = listOf(Color(0xE60C142B), Color(0xAA0A3B2E))
-                            )
-                        )
-                )
-                Column(
-                    modifier = Modifier
                         .fillMaxWidth()
-                        .padding(20.dp),
-                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                        .clip(RoundedCornerShape(26.dp))
+                        .border(
+                            width = 1.dp,
+                            color = MaterialTheme.colorScheme.outline.copy(alpha = 0.28f),
+                            shape = RoundedCornerShape(26.dp)
+                        )
                 ) {
+                    AsyncImage(
+                        model = R.drawable.img_hero_academy,
+                        contentDescription = "Daily Quest Banner",
+                        placeholder = heroPreviewPainter,
+                        error = heroPreviewPainter,
+                        modifier = Modifier.matchParentSize(),
+                        contentScale = ContentScale.Crop
+                    )
+                    Box(
+                        modifier = Modifier
+                            .matchParentSize()
+                            .background(
+                                Brush.linearGradient(
+                                    colors = listOf(Color(0xE8081C17), Color(0xBD0D2C24))
+                                )
+                            )
+                    )
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(20.dp),
+                        verticalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -257,24 +277,31 @@ fun HomeScreen(
                             fontWeight = FontWeight.ExtraBold
                         )
                     }
+                    }
                 }
             }
         }
 
         // 5. Mystery Treasure Chest Banner (highlights when ready!)
         item {
-            Surface(
-                color = if (chestReady) MaterialTheme.colorScheme.tertiaryContainer else MaterialTheme.colorScheme.surface,
-                shape = RoundedCornerShape(22.dp),
-                tonalElevation = if (chestReady) 3.dp else 1.dp,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clickable {
-                        if (chestReady) onOpenOverlay(QuestOverlay.DailyChest)
-                        else onNavigateTab(2)
-                    }
-                    .testTag("daily_chest_card")
-            ) {
+            StaggeredEntrance(index = 2, offsetYPx = 18f) {
+                Surface(
+                    color = if (chestReady) MaterialTheme.colorScheme.tertiaryContainer else MaterialTheme.colorScheme.surface,
+                    shape = RoundedCornerShape(22.dp),
+                    tonalElevation = if (chestReady) 3.dp else 1.dp,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .pulsingAccentBorder(
+                            active = chestReady,
+                            color = MaterialTheme.colorScheme.tertiary,
+                            cornerRadius = 22.dp
+                        )
+                        .clickable {
+                            if (chestReady) onOpenOverlay(QuestOverlay.DailyChest)
+                            else onNavigateTab(2)
+                        }
+                        .testTag("daily_chest_card")
+                ) {
                 Row(
                     modifier = Modifier.padding(14.dp),
                     verticalAlignment = Alignment.CenterVertically,
@@ -313,6 +340,7 @@ fun HomeScreen(
                         tint = if (chestReady) MaterialTheme.colorScheme.tertiary else MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
+            }
             }
         }
 
@@ -438,8 +466,16 @@ fun HomeScreen(
                 color = MaterialTheme.colorScheme.surface,
                 shape = RoundedCornerShape(22.dp),
                 tonalElevation = 1.dp,
+                border = if (state.eligibleWinnerCrateTier == null) {
+                    BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.25f))
+                } else null,
                 modifier = Modifier
                     .fillMaxWidth()
+                    .pulsingAccentBorder(
+                        active = state.eligibleWinnerCrateTier != null,
+                        color = MaterialTheme.colorScheme.tertiary,
+                        cornerRadius = 22.dp
+                    )
                     .clickable {
                         QuestOverlay.Leaderboard.pendingTab = 0
                         onOpenOverlay(QuestOverlay.Leaderboard)
@@ -520,7 +556,8 @@ fun HomeScreen(
                                         outfitId = entry.equippedOutfit,
                                         accessoryId = entry.equippedAccessory,
                                         backgroundId = entry.equippedBackground,
-                                        size = 34.dp
+                                        size = 34.dp,
+                                        gender = entry.avatarGender
                                     )
                                     Column(modifier = Modifier.weight(1f)) {
                                         Text(

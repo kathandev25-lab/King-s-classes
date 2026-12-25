@@ -129,6 +129,7 @@ data class UserProfile(
     val totalLearningSeconds: Long = 0L,
     val bossesDefeated: Long = 0L,
     val unlockedAchievements: List<String> = emptyList(),
+    val avatarGender: String = "BOY", // BOY | GIRL
     val equippedSkin: String = "skin_warm",
     val equippedHair: String = "hair_scout",
     val equippedOutfit: String = "outfit_emerald",
@@ -243,6 +244,7 @@ data class LeaderboardEntry(
     val weeklyXp: Long = 0L,
     val level: Long = 1L,
     val currentStreak: Long = 0L,
+    val avatarGender: String = "BOY",
     val equippedOutfit: String = "outfit_emerald",
     val equippedAccessory: String = "acc_none",
     val equippedBackground: String = "bg_twilight",
@@ -274,11 +276,13 @@ data class Friendship(
     val requesterId: String = "",
     val recipientId: String = "",
     val requesterName: String = "",
+    val requesterGender: String = "BOY",
     val requesterOutfit: String = "outfit_emerald",
     val requesterAccessory: String = "acc_none",
     val requesterBackground: String = "bg_twilight",
     val requesterLevel: Long = 1L,
     val recipientName: String = "",
+    val recipientGender: String = "BOY",
     val recipientOutfit: String = "outfit_emerald",
     val recipientAccessory: String = "acc_none",
     val recipientBackground: String = "bg_twilight",
@@ -292,6 +296,9 @@ data class Friendship(
 
     fun otherName(myUid: String): String =
         if (requesterId == myUid) recipientName else requesterName
+
+    fun otherGender(myUid: String): String =
+        if (requesterId == myUid) recipientGender else requesterGender
 
     fun otherLevel(myUid: String): Long =
         if (requesterId == myUid) recipientLevel else requesterLevel
@@ -387,11 +394,13 @@ data class FriendBattle(
     val participantIds: List<String> = emptyList(),
     val challengerId: String = "",
     val challengerName: String = "",
+    val challengerGender: String = "BOY",
     val challengerOutfit: String = "outfit_emerald",
     val challengerAccessory: String = "acc_none",
     val challengerBackground: String = "bg_twilight",
     val opponentId: String = "",
     val opponentName: String = "",
+    val opponentGender: String = "BOY",
     val opponentOutfit: String = "outfit_emerald",
     val opponentAccessory: String = "acc_none",
     val opponentBackground: String = "bg_twilight",
@@ -436,6 +445,7 @@ data class FriendBattle(
     fun myPoints(myUid: String): Long = if (challengerId == myUid) challengerPoints else opponentPoints
     fun myTimeMs(myUid: String): Long = if (challengerId == myUid) challengerTotalTimeMs else opponentTotalTimeMs
     fun rivalName(myUid: String): String = if (challengerId == myUid) opponentName else challengerName
+    fun rivalGender(myUid: String): String = if (challengerId == myUid) opponentGender else challengerGender
     fun rivalScore(myUid: String): Long = if (challengerId == myUid) opponentScore else challengerScore
     fun rivalPoints(myUid: String): Long = if (challengerId == myUid) opponentPoints else challengerPoints
     fun rivalTimeMs(myUid: String): Long = if (challengerId == myUid) opponentTotalTimeMs else challengerTotalTimeMs
@@ -714,16 +724,69 @@ object GameCatalog {
         "Kathan The King"
 
     val ACHIEVEMENTS = listOf(
+        // Quizzes Completed (1-7)
         AchievementDef("first_quiz", "First Quest", "Complete your first quiz.", RewardRarity.COMMON, "flag", "1 quiz"),
-        AchievementDef("perfect_score", "Flawless Mind", "Score 100% on any quiz.", RewardRarity.RARE, "stars", "100% score"),
-        AchievementDef("streak_7", "Seven-Day Flame", "Study for 7 consecutive days.", RewardRarity.RARE, "flame", "7-day streak"),
-        AchievementDef("bookworm", "Bookworm", "Upload 5 study PDFs.", RewardRarity.RARE, "book", "5 PDFs"),
-        AchievementDef("explorer", "Topic Explorer", "Practice 5 different topics.", RewardRarity.COMMON, "compass", "5 topics"),
-        AchievementDef("boss_slayer", "Boss Slayer", "Defeat your first chapter boss.", RewardRarity.EPIC, "shield", "1 boss"),
-        AchievementDef("level_5", "Rising Expert", "Reach RPG Level 5.", RewardRarity.EPIC, "trophy", "Level 5"),
-        AchievementDef("level_10", "Knowledge Master", "Reach RPG Level 10.", RewardRarity.LEGENDARY, "crown", "Level 10"),
+        AchievementDef("quizzes_5", "Quiz Starter", "Complete 5 quizzes.", RewardRarity.COMMON, "flag", "5 quizzes"),
+        AchievementDef("quizzes_10", "Regular Challenger", "Complete 10 quizzes.", RewardRarity.RARE, "flag", "10 quizzes"),
+        AchievementDef("quizzes_25", "Seasoned Student", "Complete 25 quizzes.", RewardRarity.RARE, "medal", "25 quizzes"),
+        AchievementDef("quizzes_50", "Half-Century Hero", "Complete 50 quizzes.", RewardRarity.EPIC, "medal", "50 quizzes"),
         AchievementDef("dedicated_100", "Dedicated Learner", "Complete 100 quizzes.", RewardRarity.LEGENDARY, "medal", "100 quizzes"),
-        AchievementDef("collector", "Grand Collector", "Own 15 avatar cosmetics.", RewardRarity.EPIC, "gem", "15 items")
+        AchievementDef("quizzes_250", "Exam Marathoner", "Complete 250 quizzes.", RewardRarity.LEGENDARY, "trophy", "250 quizzes"),
+        // Accuracy & Perfection (8)
+        AchievementDef("perfect_score", "Flawless Mind", "Score 100% on any quiz.", RewardRarity.RARE, "stars", "100% score"),
+        // Streaks (9-15)
+        AchievementDef("streak_3", "Three-Day Spark", "Study for 3 consecutive days.", RewardRarity.COMMON, "flame", "3-day streak"),
+        AchievementDef("streak_7", "Seven-Day Flame", "Study for 7 consecutive days.", RewardRarity.RARE, "flame", "7-day streak"),
+        AchievementDef("streak_14", "Fortnight Focus", "Study for 14 consecutive days.", RewardRarity.RARE, "flame", "14-day streak"),
+        AchievementDef("streak_30", "Monthly Scholar", "Study for 30 consecutive days.", RewardRarity.EPIC, "flame", "30-day streak"),
+        AchievementDef("streak_60", "Iron Discipline", "Study for 60 consecutive days.", RewardRarity.EPIC, "flame", "60-day streak"),
+        AchievementDef("streak_100", "Century Streak", "Study for 100 consecutive days.", RewardRarity.LEGENDARY, "crown", "100-day streak"),
+        AchievementDef("streak_365", "Immortal Streak", "Study for 365 consecutive days.", RewardRarity.LEGENDARY, "crown", "365-day streak"),
+        // Study PDFs (16-20)
+        AchievementDef("bookworm_1", "First Scroll", "Upload your first study PDF.", RewardRarity.COMMON, "book", "1 PDF"),
+        AchievementDef("bookworm_3", "Chapter Builder", "Upload 3 study PDFs.", RewardRarity.COMMON, "book", "3 PDFs"),
+        AchievementDef("bookworm", "Bookworm", "Upload 5 study PDFs.", RewardRarity.RARE, "book", "5 PDFs"),
+        AchievementDef("bookworm_10", "Library Keeper", "Upload 10 study PDFs.", RewardRarity.EPIC, "book", "10 PDFs"),
+        AchievementDef("bookworm_20", "Grand Archivist", "Upload 20 study PDFs.", RewardRarity.LEGENDARY, "book", "20 PDFs"),
+        // Topics Explored (21-23)
+        AchievementDef("explorer", "Topic Explorer", "Practice 5 different topics.", RewardRarity.COMMON, "compass", "5 topics"),
+        AchievementDef("explorer_15", "Syllabus Scout", "Practice 15 different topics.", RewardRarity.RARE, "compass", "15 topics"),
+        AchievementDef("explorer_30", "Broad Thinker", "Practice 30 different topics.", RewardRarity.EPIC, "compass", "30 topics"),
+        // Topics Mastered (24-26)
+        AchievementDef("master_topic_1", "First Mastery", "Master 1 topic in Skill Tree.", RewardRarity.COMMON, "stars", "1 mastered"),
+        AchievementDef("master_topic_5", "Skill Crafter", "Master 5 topics in Skill Tree.", RewardRarity.RARE, "stars", "5 mastered"),
+        AchievementDef("master_topic_15", "Master Strategist", "Master 15 topics in Skill Tree.", RewardRarity.LEGENDARY, "crown", "15 mastered"),
+        // Boss Battles (27-30)
+        AchievementDef("boss_slayer", "Boss Slayer", "Defeat your first chapter boss.", RewardRarity.EPIC, "shield", "1 boss"),
+        AchievementDef("boss_3", "King Challenger", "Defeat 3 chapter bosses.", RewardRarity.EPIC, "shield", "3 bosses"),
+        AchievementDef("boss_10", "Crown Breaker", "Defeat 10 chapter bosses.", RewardRarity.LEGENDARY, "shield", "10 bosses"),
+        AchievementDef("boss_25", "Sovereign Slayer", "Defeat 25 chapter bosses.", RewardRarity.LEGENDARY, "crown", "25 bosses"),
+        // RPG Levels (31-36)
+        AchievementDef("level_5", "Rising Expert", "Reach RPG Level 5.", RewardRarity.COMMON, "trophy", "Level 5"),
+        AchievementDef("level_10", "Knowledge Master", "Reach RPG Level 10.", RewardRarity.RARE, "crown", "Level 10"),
+        AchievementDef("level_20", "Veteran Strategist", "Reach RPG Level 20.", RewardRarity.EPIC, "trophy", "Level 20"),
+        AchievementDef("level_30", "Grandmaster Mind", "Reach RPG Level 30.", RewardRarity.EPIC, "crown", "Level 30"),
+        AchievementDef("level_40", "Archmage Scholar", "Reach RPG Level 40.", RewardRarity.LEGENDARY, "crown", "Level 40"),
+        AchievementDef("level_50", "The King", "Reach maximum Level 50 (King).", RewardRarity.LEGENDARY, "crown", "Level 50"),
+        // Questions Answered (37-40)
+        AchievementDef("questions_50", "Curious Mind", "Answer 50 total questions.", RewardRarity.COMMON, "compass", "50 answers"),
+        AchievementDef("questions_250", "Sharp Reflex", "Answer 250 total questions.", RewardRarity.RARE, "stars", "250 answers"),
+        AchievementDef("questions_500", "Quiz Veteran", "Answer 500 total questions.", RewardRarity.EPIC, "medal", "500 answers"),
+        AchievementDef("questions_1000", "Thousand Answers", "Answer 1,000 total questions.", RewardRarity.LEGENDARY, "trophy", "1,000 answers"),
+        // Correct Answers (41-42)
+        AchievementDef("correct_100", "Century Correct", "Get 100 correct answers.", RewardRarity.RARE, "stars", "100 correct"),
+        AchievementDef("correct_500", "Precision Scholar", "Get 500 correct answers.", RewardRarity.LEGENDARY, "stars", "500 correct"),
+        // Total XP (43-45)
+        AchievementDef("xp_1000", "Rising Aura", "Earn 1,000 total XP.", RewardRarity.COMMON, "trophy", "1,000 XP"),
+        AchievementDef("xp_5000", "Starlight Scholar", "Earn 5,000 total XP.", RewardRarity.EPIC, "trophy", "5,000 XP"),
+        AchievementDef("xp_20000", "Imperial XP", "Earn 20,000 total XP.", RewardRarity.LEGENDARY, "crown", "20,000 XP"),
+        // Cosmetics & Coins (46-49)
+        AchievementDef("collector_10", "Style Starter", "Own 10 avatar cosmetics.", RewardRarity.COMMON, "gem", "10 items"),
+        AchievementDef("collector", "Grand Collector", "Own 15 avatar cosmetics.", RewardRarity.EPIC, "gem", "15 items"),
+        AchievementDef("collector_25", "Wardrobe Legend", "Own 25 avatar cosmetics.", RewardRarity.LEGENDARY, "gem", "25 items"),
+        AchievementDef("coins_500", "Coin Hoarder", "Hold 500 or more Quest Coins.", RewardRarity.RARE, "gem", "500 coins"),
+        // Social Battle (50)
+        AchievementDef("battle_victor", "Arena Victor", "Win a 1v1 Friend Battle.", RewardRarity.EPIC, "shield", "1 battle win")
     )
 
     val COSMETICS = listOf(

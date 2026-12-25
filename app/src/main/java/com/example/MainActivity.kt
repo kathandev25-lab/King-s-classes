@@ -1,10 +1,22 @@
 package com.example
 
+import android.Manifest
 import android.content.Intent
+import android.content.pm.PackageManager
+import android.os.Build
 import android.os.Bundle
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.core.content.ContextCompat
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -31,13 +43,18 @@ import androidx.compose.material.icons.outlined.Person
 import androidx.compose.material.icons.outlined.School
 import androidx.compose.material.icons.rounded.AccountTree
 import androidx.compose.material.icons.rounded.AutoAwesome
+import androidx.compose.material.icons.rounded.Bolt
 import androidx.compose.material.icons.rounded.Home
 import androidx.compose.material.icons.rounded.MenuBook
 import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material.icons.rounded.School
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.NavigationRail
@@ -71,9 +88,17 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
 import com.example.core.AiSettingsStore
+import com.example.core.AppUpdateInfo
+import com.example.core.AppUpdateManager
 import com.example.core.HapticFeedbackHelper
+import com.example.core.ReminderManager
+import com.example.core.UpdateCheckResult
 import com.example.core.configureAppCheck
 import com.example.core.signOutUser
+import com.example.ui.components.AppUpdateDialog
+import com.example.ui.components.QuestAvatar
+import kotlinx.coroutines.launch
+import java.io.File
 import com.example.data.QuestAiRepository
 import com.example.data.QuestRepository
 import com.example.data.QuizMode
@@ -101,6 +126,11 @@ import com.example.ui.screens.StatsOverlay
 import com.example.ui.screens.TopicPickerOverlay
 import com.example.ui.screens.WinnerCrateOverlay
 import com.example.ui.theme.QuestLearnTheme
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.width
 import com.google.firebase.Firebase
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.auth.auth
@@ -121,15 +151,25 @@ private val QUEST_TABS = listOf(
 )
 
 class MainActivity : ComponentActivity() {
+    private var pendingBattleIntentId by mutableStateOf<String?>(null)
+    private var pendingOpenUpdate by mutableStateOf(false)
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
 
         // Configure App Check with launch intent BEFORE Compose UI, ViewModels, or Firebase calls
         configureAppCheck(this, intent)
+        pendingBattleIntentId = intent?.getStringExtra(ReminderManager.EXTRA_BATTLE_ID)
+        pendingOpenUpdate = intent?.getBooleanExtra(ReminderManager.EXTRA_OPEN_UPDATE, false) == true
 
         enableEdgeToEdge()
         setContent {
-            QuestLearnRoot()
+            QuestLearnRoot(
+                pendingBattleId = pendingBattleIntentId,
+                onConsumeBattleIntent = { pendingBattleIntentId = null },
+                pendingOpenUpdate = pendingOpenUpdate,
+                onConsumeOpenUpdate = { pendingOpenUpdate = false }
+            )
         }
     }
 
@@ -137,11 +177,23 @@ class MainActivity : ComponentActivity() {
         super.onNewIntent(intent)
         setIntent(intent)
         configureAppCheck(this, intent)
+        val battleId = intent.getStringExtra(ReminderManager.EXTRA_BATTLE_ID)
+        if (!battleId.isNullOrBlank()) {
+            pendingBattleIntentId = battleId
+        }
+        if (intent.getBooleanExtra(ReminderManager.EXTRA_OPEN_UPDATE, false)) {
+            pendingOpenUpdate = true
+        }
     }
 }
 
 @Composable
-private fun QuestLearnRoot() {
+private fun QuestLearnRoot(
+    pendingBattleId: String?,
+    onConsumeBattleIntent: () -> Unit,
+    pendingOpenUpdate: Boolean,
+    onConsumeOpenUpdate: () -> Unit
+) {
     var currentUser by remember { mutableStateOf(Firebase.auth.currentUser) }
 
     DisposableEffect(Unit) {
@@ -179,13 +231,25 @@ private fun QuestLearnRoot() {
                     }
                 }
             )
-            QuestLearnAuthenticatedApp(viewModel = viewModel)
+            QuestLearnAuthenticatedApp(
+                viewModel = viewModel,
+                pendingBattleId = pendingBattleId,
+                onConsumeBattleIntent = onConsumeBattleIntent,
+                pendingOpenUpdate = pendingOpenUpdate,
+                onConsumeOpenUpdate = onConsumeOpenUpdate
+            )
         }
     }
 }
 
 @Composable
-private fun QuestLearnAuthenticatedApp(viewModel: QuestViewModel) {
+private fun QuestLearnAuthenticatedApp(
+    viewModel: QuestViewModel,
+    pendingBattleId: String?,
+    onConsumeBattleIntent: () -> Unit,
+    pendingOpenUpdate: Boolean,
+    onConsumeOpenUpdate: () -> Unit
+) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     val themeMode = ThemeMode.fromRaw(state.profile.darkModePref)
     val context = LocalContext.current
@@ -193,6 +257,83 @@ private fun QuestLearnAuthenticatedApp(viewModel: QuestViewModel) {
     val credentialManager = remember { CredentialManager.create(context) }
     val snackbarHostState = remember { SnackbarHostState() }
     var selectedTab by rememberSaveable { mutableIntStateOf(0) }
+
+    // GitHub Releases in-app update state
+    var availableUpdate by remember { mutableStateOf<AppUpdateInfo?>(null) }
+    var showUpdateDialog by remember { mutableStateOf(false) }
+    var isCheckingUpdates by remember { mutableStateOf(false) }
+    var isDownloadingUpdate by remember { mutableStateOf(false) }
+    var updateDownloadProgress by remember { mutableStateOf(0f) }
+    var downloadedApkFile by remember { mutableStateOf<File?>(null) }
+    var updateErrorMsg by remember { mutableStateOf<String?>(null) }
+    var needsInstallPermission by remember { mutableStateOf(false) }
+
+    fun runUpdateCheck(manual: Boolean) {
+        if (isCheckingUpdates) return
+        isCheckingUpdates = true
+        scope.launch {
+            when (val res = AppUpdateManager.checkForUpdate()) {
+                is UpdateCheckResult.UpdateAvailable -> {
+                    availableUpdate = res.info
+                    showUpdateDialog = true
+                    updateErrorMsg = null
+                    if (ReminderManager.getLastNotifiedUpdateTag(context) != res.info.tagName) {
+                        ReminderManager.showAppUpdateNotification(
+                            context = context,
+                            tagName = res.info.tagName,
+                            versionLabel = "v${res.info.versionName}",
+                            notesPreview = res.info.releaseNotes
+                        )
+                    }
+                }
+                UpdateCheckResult.UpToDate -> {
+                    if (manual) snackbarHostState.showSnackbar("You're on the latest version (v${BuildConfig.VERSION_NAME})!")
+                }
+                UpdateCheckResult.NoReleasesYet -> {
+                    if (manual) snackbarHostState.showSnackbar("No GitHub releases published yet.")
+                }
+                is UpdateCheckResult.Error -> {
+                    if (manual) snackbarHostState.showSnackbar(res.message)
+                }
+            }
+            isCheckingUpdates = false
+        }
+    }
+
+    val notificationPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission()
+    ) { /* Battle alerts stay on preference if denied; user can toggle in Profile anytime. */ }
+
+    LaunchedEffect(pendingBattleId) {
+        if (!pendingBattleId.isNullOrBlank()) {
+            viewModel.handleNotificationBattleIntent(pendingBattleId)
+            onConsumeBattleIntent()
+        }
+    }
+
+    LaunchedEffect(pendingOpenUpdate) {
+        if (pendingOpenUpdate) {
+            runUpdateCheck(manual = true)
+            onConsumeOpenUpdate()
+        }
+    }
+
+    LaunchedEffect(Unit) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+            state.battleAlertsEnabled &&
+            !ReminderManager.wasNotificationPermissionPrompted(context)
+        ) {
+            val granted = ContextCompat.checkSelfPermission(
+                context,
+                Manifest.permission.POST_NOTIFICATIONS
+            ) == PackageManager.PERMISSION_GRANTED
+            ReminderManager.markNotificationPermissionPrompted(context)
+            if (!granted) {
+                notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+            }
+        }
+        runUpdateCheck(manual = false)
+    }
 
     LaunchedEffect(state.bannerError) {
         state.bannerError?.let {
@@ -411,7 +552,15 @@ private fun QuestLearnAuthenticatedApp(viewModel: QuestViewModel) {
                                     contentAlignment = Alignment.TopCenter
                                 ) {
                                     val contentMod = Modifier.widthIn(max = 720.dp)
-                                    when (selectedTab) {
+                                    AnimatedContent(
+                                        targetState = selectedTab,
+                                        transitionSpec = {
+                                            (fadeIn(tween(190)) + slideInVertically(tween(220)) { it / 28 }) togetherWith
+                                                fadeOut(tween(120))
+                                        },
+                                        label = "main_tab_transition"
+                                    ) { tabIdx ->
+                                    when (tabIdx) {
                                         0 -> HomeScreen(
                                             state = state,
                                             onStartDailyQuest = { viewModel.startQuiz(mode = QuizMode.DAILY_QUEST) },
@@ -514,13 +663,17 @@ private fun QuestLearnAuthenticatedApp(viewModel: QuestViewModel) {
                                             onUnlockMasterMode = viewModel::unlockMasterMode,
                                             onDisableMasterMode = viewModel::disableMasterMode,
                                             onToggleHaptics = viewModel::setHapticsEnabled,
+                                            onSetBattleAlerts = viewModel::setBattleAlertsEnabled,
                                             onSetDailyReminder = viewModel::setDailyReminder,
                                             onSendTestReminder = viewModel::sendTestReminder,
+                                            onCheckForUpdates = { runUpdateCheck(manual = true) },
+                                            isCheckingForUpdates = isCheckingUpdates,
                                             onSignOut = {
                                                 signOutUser(credentialManager, scope)
                                             },
                                             modifier = contentMod
                                         )
+                                    }
                                     }
                                 }
                             }
@@ -563,6 +716,175 @@ private fun QuestLearnAuthenticatedApp(viewModel: QuestViewModel) {
                         }
                     }
                 }
+            }
+            // In-app popup when a friend sends a battle challenge
+            val popupBattle = state.popupBattleInvite
+            if (popupBattle != null &&
+                state.overlay !is QuestOverlay.Quiz &&
+                state.overlay !is QuestOverlay.FriendBattleOverlay
+            ) {
+                AlertDialog(
+                    onDismissRequest = { viewModel.dismissBattlePopup(popupBattle.id) },
+                    icon = {
+                        Icon(
+                            Icons.Rounded.Bolt,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.tertiary,
+                            modifier = Modifier.size(30.dp)
+                        )
+                    },
+                    title = {
+                        Text(
+                            text = "Battle Challenge!",
+                            fontWeight = FontWeight.Bold,
+                            textAlign = TextAlign.Center
+                        )
+                    },
+                    text = {
+                        Column(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            QuestAvatar(
+                                outfitId = popupBattle.challengerOutfit,
+                                accessoryId = popupBattle.challengerAccessory,
+                                backgroundId = popupBattle.challengerBackground,
+                                size = 68.dp,
+                                borderColor = MaterialTheme.colorScheme.tertiary,
+                                borderWidth = 3.dp,
+                                gender = popupBattle.challengerGender
+                            )
+                            Text(
+                                text = "${popupBattle.challengerName} challenged you to a 1v1 Battle!",
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.SemiBold,
+                                textAlign = TextAlign.Center
+                            )
+                            if (popupBattle.docTitle.isNotBlank()) {
+                                Surface(
+                                    color = MaterialTheme.colorScheme.secondaryContainer,
+                                    shape = RoundedCornerShape(10.dp)
+                                ) {
+                                    Text(
+                                        text = popupBattle.docTitle,
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = MaterialTheme.colorScheme.onSecondaryContainer,
+                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                                    )
+                                }
+                            }
+                            Text(
+                                text = "5 Questions · Speed Scoring (10 / 5 / 0 pts) · ±50 XP",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                textAlign = TextAlign.Center
+                            )
+                            Spacer(Modifier.height(2.dp))
+                            Button(
+                                onClick = { viewModel.acceptAndOpenBattle(popupBattle) },
+                                shape = RoundedCornerShape(14.dp),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .heightIn(min = 48.dp)
+                                    .testTag("popup_join_battle_button")
+                            ) {
+                                Icon(Icons.Rounded.Bolt, contentDescription = null, modifier = Modifier.size(18.dp))
+                                Spacer(Modifier.width(6.dp))
+                                Text("Join Lobby")
+                            }
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                OutlinedButton(
+                                    onClick = { viewModel.declineBattle(popupBattle) },
+                                    shape = RoundedCornerShape(14.dp),
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .heightIn(min = 48.dp)
+                                        .testTag("popup_decline_battle_button")
+                                ) {
+                                    Text("Decline", color = MaterialTheme.colorScheme.error)
+                                }
+                                TextButton(
+                                    onClick = { viewModel.dismissBattlePopup(popupBattle.id) },
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .heightIn(min = 48.dp)
+                                        .testTag("popup_later_battle_button")
+                                ) {
+                                    Text("Later")
+                                }
+                            }
+                        }
+                    },
+                    confirmButton = {}
+                )
+            }
+
+            // In-app update popup backed by GitHub Releases
+            val updateInfo = availableUpdate
+            if (showUpdateDialog &&
+                updateInfo != null &&
+                state.overlay !is QuestOverlay.Quiz &&
+                state.overlay !is QuestOverlay.FriendBattleOverlay
+            ) {
+                AppUpdateDialog(
+                    updateInfo = updateInfo,
+                    isDownloading = isDownloadingUpdate,
+                    downloadProgress = updateDownloadProgress,
+                    downloadedFile = downloadedApkFile,
+                    errorMessage = updateErrorMsg,
+                    needsInstallPermission = needsInstallPermission,
+                    onDownload = {
+                        if (isDownloadingUpdate) return@AppUpdateDialog
+                        updateErrorMsg = null
+                        isDownloadingUpdate = true
+                        updateDownloadProgress = 0f
+                        scope.launch {
+                            AppUpdateManager.downloadApk(
+                                context = context,
+                                updateInfo = updateInfo,
+                                onProgress = { updateDownloadProgress = it }
+                            ).onSuccess { file ->
+                                downloadedApkFile = file
+                                isDownloadingUpdate = false
+                                ReminderManager.cancelUpdateNotification(context)
+                                if (AppUpdateManager.canInstallUnknownApps(context)) {
+                                    needsInstallPermission = false
+                                    AppUpdateManager.launchApkInstaller(context, file)
+                                        .onFailure { updateErrorMsg = it.localizedMessage ?: "Could not launch installer." }
+                                } else {
+                                    needsInstallPermission = true
+                                }
+                            }.onFailure { err ->
+                                isDownloadingUpdate = false
+                                updateErrorMsg = err.localizedMessage ?: "Download failed. Try GitHub instead."
+                            }
+                        }
+                    },
+                    onInstall = { file ->
+                        if (AppUpdateManager.canInstallUnknownApps(context)) {
+                            needsInstallPermission = false
+                            updateErrorMsg = null
+                            AppUpdateManager.launchApkInstaller(context, file)
+                                .onFailure { updateErrorMsg = it.localizedMessage ?: "Could not launch installer." }
+                        } else {
+                            needsInstallPermission = true
+                            AppUpdateManager.openInstallUnknownAppsSettings(context)
+                        }
+                    },
+                    onOpenPermissionSettings = {
+                        AppUpdateManager.openInstallUnknownAppsSettings(context)
+                    },
+                    onOpenGitHub = {
+                        AppUpdateManager.openReleasePage(context, updateInfo.releasePageUrl)
+                    },
+                    onDismiss = {
+                        showUpdateDialog = false
+                    }
+                )
             }
         }
     }

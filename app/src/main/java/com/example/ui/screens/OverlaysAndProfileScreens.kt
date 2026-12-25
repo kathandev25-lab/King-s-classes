@@ -53,6 +53,8 @@ import androidx.compose.material.icons.rounded.QueryStats
 import androidx.compose.material.icons.rounded.Schedule
 import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.Shield
+import androidx.compose.material.icons.rounded.SportsEsports
+import androidx.compose.material.icons.rounded.SystemUpdate
 import androidx.compose.material.icons.rounded.Vibration
 import androidx.compose.material.icons.rounded.Visibility
 import androidx.compose.material.icons.rounded.VisibilityOff
@@ -92,6 +94,7 @@ import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.ui.unit.dp
+import com.example.BuildConfig
 import com.example.R
 import com.example.core.ReminderManager
 import com.example.data.AvatarCosmetic
@@ -104,7 +107,12 @@ import com.example.data.ThemeMode
 import com.example.ui.QuestOverlay
 import com.example.ui.QuestUiState
 import com.example.ui.components.AccuracyRing
+import com.example.ui.components.ConfettiBurstOverlay
+import com.example.ui.components.CountUpText
+import com.example.ui.components.CrateAnimationContainer
 import com.example.ui.components.QuestAvatar
+import com.example.ui.components.RadiantBurstAura
+import com.example.ui.components.VictoryPopIn
 import com.example.ui.components.WeeklyActivityChart
 
 @Composable
@@ -118,8 +126,11 @@ fun ProfileScreen(
     onUnlockMasterMode: (String) -> Unit,
     onDisableMasterMode: () -> Unit,
     onToggleHaptics: (Boolean) -> Unit,
+    onSetBattleAlerts: (Boolean) -> Unit,
     onSetDailyReminder: (enabled: Boolean, hour: Int, minute: Int) -> Unit,
     onSendTestReminder: () -> Unit,
+    onCheckForUpdates: () -> Unit,
+    isCheckingForUpdates: Boolean = false,
     onSignOut: () -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -138,6 +149,11 @@ fun ProfileScreen(
         } else {
             onSetDailyReminder(false, state.reminderHour, state.reminderMinute)
         }
+    }
+    val battleAlertPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        onSetBattleAlerts(granted)
     }
 
     LazyColumn(
@@ -163,7 +179,8 @@ fun ProfileScreen(
                         outfitId = p.equippedOutfit,
                         accessoryId = p.equippedAccessory,
                         backgroundId = p.equippedBackground,
-                        size = 96.dp
+                        size = 96.dp,
+                        gender = p.avatarGender
                     )
                     Text(p.displayName, style = MaterialTheme.typography.headlineSmall)
                     Text(
@@ -519,6 +536,52 @@ fun ProfileScreen(
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
+                        Row(
+                            modifier = Modifier.weight(1f),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Icon(
+                                Icons.Rounded.SportsEsports,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.tertiary,
+                                modifier = Modifier.size(20.dp)
+                            )
+                            Column {
+                                Text("Battle Challenge Alerts", style = MaterialTheme.typography.titleSmall)
+                                Text(
+                                    "Notify and pop up when a friend challenges you (ON by default).",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
+                        Switch(
+                            checked = state.battleAlertsEnabled,
+                            onCheckedChange = { wantOn ->
+                                if (wantOn && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                                    val granted = ContextCompat.checkSelfPermission(
+                                        context,
+                                        Manifest.permission.POST_NOTIFICATIONS
+                                    ) == PackageManager.PERMISSION_GRANTED
+                                    if (granted) {
+                                        onSetBattleAlerts(true)
+                                    } else {
+                                        battleAlertPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                                    }
+                                } else {
+                                    onSetBattleAlerts(wantOn)
+                                }
+                            },
+                            modifier = Modifier.testTag("battle_alerts_switch")
+                        )
+                    }
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
                         Column(modifier = Modifier.weight(1f)) {
                             Text("Daily Study Reminder", style = MaterialTheme.typography.titleSmall)
                             Text(
@@ -616,6 +679,56 @@ fun ProfileScreen(
             }
         }
 
+        // App Updates Card (GitHub Releases)
+        item {
+            Surface(
+                color = MaterialTheme.colorScheme.surface,
+                shape = RoundedCornerShape(22.dp),
+                tonalElevation = 1.dp,
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(18.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    Icon(
+                        Icons.Rounded.SystemUpdate,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.primary
+                    )
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "App Updates",
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                        Text(
+                            text = "Version ${BuildConfig.VERSION_NAME} · Auto-checks GitHub Releases",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    OutlinedButton(
+                        onClick = onCheckForUpdates,
+                        enabled = !isCheckingForUpdates,
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier
+                            .height(48.dp)
+                            .testTag("check_updates_button")
+                    ) {
+                        if (isCheckingForUpdates) {
+                            CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
+                        } else {
+                            Text("Check")
+                        }
+                    }
+                }
+            }
+        }
+
         item {
             Column(
                 modifier = Modifier
@@ -668,12 +781,13 @@ private fun ProfileTile(
 @Composable
 fun AvatarStudioOverlay(
     state: QuestUiState,
-    onSave: (String, String, String, String, String) -> Unit,
+    onSave: (String, String, String, String, String, String) -> Unit,
     onPurchase: (AvatarCosmetic) -> Unit,
     onClose: () -> Unit
 ) {
     BackHandler(onBack = onClose)
     val p = state.profile
+    var gender by remember(p.avatarGender) { mutableStateOf(if (p.avatarGender.equals("GIRL", ignoreCase = true)) "GIRL" else "BOY") }
     var skin by remember(p.equippedSkin) { mutableStateOf(p.equippedSkin) }
     var hair by remember(p.equippedHair) { mutableStateOf(p.equippedHair) }
     var outfit by remember(p.equippedOutfit) { mutableStateOf(p.equippedOutfit) }
@@ -704,7 +818,39 @@ fun AvatarStudioOverlay(
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
-            QuestAvatar(skin, hair, outfit, accessory, background, size = 148.dp, borderWidth = 4.dp)
+            QuestAvatar(
+                skinId = skin,
+                hairId = hair,
+                outfitId = outfit,
+                accessoryId = accessory,
+                backgroundId = background,
+                size = 148.dp,
+                borderWidth = 4.dp,
+                gender = gender
+            )
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                FilterChip(
+                    selected = gender == "BOY",
+                    onClick = { gender = "BOY" },
+                    label = { Text("Boy") },
+                    leadingIcon = if (gender == "BOY") {
+                        { Icon(Icons.Rounded.CheckCircle, contentDescription = null, modifier = Modifier.size(16.dp)) }
+                    } else null,
+                    modifier = Modifier.testTag("gender_boy_button")
+                )
+                FilterChip(
+                    selected = gender == "GIRL",
+                    onClick = { gender = "GIRL" },
+                    label = { Text("Girl") },
+                    leadingIcon = if (gender == "GIRL") {
+                        { Icon(Icons.Rounded.CheckCircle, contentDescription = null, modifier = Modifier.size(16.dp)) }
+                    } else null,
+                    modifier = Modifier.testTag("gender_girl_button")
+                )
+            }
             Row(modifier = Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 CosmeticSlot.entries.forEach { slot ->
                     FilterChip(selected = activeSlot == slot, onClick = { activeSlot = slot }, label = { Text(slot.label) })
@@ -754,9 +900,9 @@ fun AvatarStudioOverlay(
                 }
             }
             Button(
-                onClick = { onSave(skin, hair, outfit, accessory, background); onClose() },
+                onClick = { onSave(gender, skin, hair, outfit, accessory, background); onClose() },
                 shape = RoundedCornerShape(16.dp),
-                modifier = Modifier.fillMaxWidth().height(52.dp)
+                modifier = Modifier.fillMaxWidth().height(52.dp).testTag("save_avatar_button")
             ) { Text("Save Avatar", style = MaterialTheme.typography.titleMedium) }
         }
     }
@@ -770,19 +916,56 @@ fun DailyChestOverlay(
     onClose: () -> Unit
 ) {
     BackHandler(onBack = onClose)
+    val accentColor = reward?.let { Color(it.rarity.colorHex) } ?: Color(0xFFF59E0B)
     Box(
-        modifier = Modifier.fillMaxSize().background(Color(0xF00D1120)).padding(24.dp),
+        modifier = Modifier
+            .fillMaxSize()
+            .background(Color(0xF50B1120)),
         contentAlignment = Alignment.Center
     ) {
-        Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(16.dp)) {
-            Image(
-                painter = painterResource(id = R.drawable.img_treasure_chest),
-                contentDescription = "Mystery Chest",
-                modifier = Modifier.size(190.dp).clip(RoundedCornerShape(32.dp)),
-                contentScale = ContentScale.Crop
-            )
+        ConfettiBurstOverlay(
+            triggerKey = reward,
+            colors = listOf(
+                accentColor,
+                Color(0xFFF59E0B),
+                Color(0xFF10B981),
+                Color(0xFF34D399),
+                Color(0xFFFDE68A),
+                Color.White
+            ),
+            particleCount = 72,
+            originYFraction = 0.36f,
+            modifier = Modifier.fillMaxSize()
+        )
+
+        Column(
+            modifier = Modifier.padding(24.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(16.dp)
+        ) {
+            Box(
+                modifier = Modifier.size(250.dp),
+                contentAlignment = Alignment.Center
+            ) {
+                RadiantBurstAura(
+                    color = accentColor,
+                    active = true,
+                    modifier = Modifier.fillMaxSize()
+                )
+                CrateAnimationContainer(
+                    isOpening = isOpening,
+                    isOpened = reward != null
+                ) {
+                    Image(
+                        painter = painterResource(id = R.drawable.img_treasure_chest),
+                        contentDescription = "Mystery Chest",
+                        modifier = Modifier.size(186.dp).clip(RoundedCornerShape(30.dp)),
+                        contentScale = ContentScale.Crop
+                    )
+                }
+            }
             if (reward == null) {
-                Text("Daily Mystery Chest", style = MaterialTheme.typography.displaySmall, color = Color.White)
+                Text("Daily Mystery Chest", style = MaterialTheme.typography.displaySmall, color = Color.White, textAlign = TextAlign.Center)
                 Text(
                     "Common 55% · Rare 28% · Epic 13% · Legendary 4%",
                     style = MaterialTheme.typography.labelSmall,
@@ -792,34 +975,59 @@ fun DailyChestOverlay(
                 Button(
                     onClick = onOpen,
                     enabled = !isOpening,
-                    colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFF59E0B)),
+                    colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFF59E0B), contentColor = Color(0xFF1C1917)),
                     shape = RoundedCornerShape(18.dp),
                     modifier = Modifier.fillMaxWidth().height(56.dp)
                 ) {
-                    if (isOpening) CircularProgressIndicator(Modifier.size(22.dp), color = Color.White)
+                    if (isOpening) CircularProgressIndicator(Modifier.size(22.dp), color = Color(0xFF1C1917))
                     else {
                         Icon(Icons.Rounded.CardGiftcard, contentDescription = null)
                         Spacer(Modifier.width(8.dp))
-                        Text("Tap to Open Chest!", style = MaterialTheme.typography.titleMedium)
+                        Text("Tap to Open Chest!", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
                     }
                 }
             } else {
-                Surface(color = Color(reward.rarity.colorHex), shape = RoundedCornerShape(999.dp)) {
-                    Text(reward.rarity.label.uppercase(), style = MaterialTheme.typography.labelLarge, color = Color.White, modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp))
+                VictoryPopIn(triggerKey = reward.rarity.name, delayMs = 60) {
+                    Surface(color = Color(reward.rarity.colorHex), shape = RoundedCornerShape(999.dp)) {
+                        Text(reward.rarity.label.uppercase(), style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold, color = Color.White, modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp))
+                    }
                 }
-                Text("Reward Unlocked!", style = MaterialTheme.typography.displaySmall, color = Color.White)
-                Text("+${reward.bonusXp} XP  ·  +${reward.coins} Coins", style = MaterialTheme.typography.titleLarge, color = Color(0xFF34D399))
-                reward.cosmetic?.let { item ->
-                    Text(
-                        if (reward.convertedDuplicate) "Duplicate ${item.name} converted to bonus coins!"
-                        else "New Cosmetic: ${item.name} (${item.slot.label})",
-                        style = MaterialTheme.typography.bodyLarge,
-                        color = Color.White.copy(alpha = 0.9f),
-                        textAlign = TextAlign.Center
+                Text("Reward Unlocked!", style = MaterialTheme.typography.displaySmall, color = Color.White, textAlign = TextAlign.Center)
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    CountUpText(
+                        target = reward.bonusXp,
+                        prefix = "+",
+                        suffix = " XP",
+                        style = MaterialTheme.typography.titleLarge,
+                        fontWeight = FontWeight.ExtraBold,
+                        color = Color(0xFF34D399)
+                    )
+                    Text("·", style = MaterialTheme.typography.titleLarge, color = Color.White.copy(alpha = 0.5f))
+                    CountUpText(
+                        target = reward.coins,
+                        prefix = "+",
+                        suffix = " Coins",
+                        style = MaterialTheme.typography.titleLarge,
+                        fontWeight = FontWeight.ExtraBold,
+                        color = Color(0xFFFBBF24)
                     )
                 }
+                reward.cosmetic?.let { item ->
+                    VictoryPopIn(triggerKey = item.id, delayMs = 200) {
+                        Text(
+                            if (reward.convertedDuplicate) "Duplicate ${item.name} converted to bonus coins!"
+                            else "New Cosmetic: ${item.name} (${item.slot.label})",
+                            style = MaterialTheme.typography.bodyLarge,
+                            color = Color.White.copy(alpha = 0.92f),
+                            textAlign = TextAlign.Center
+                        )
+                    }
+                }
                 Button(onClick = onClose, shape = RoundedCornerShape(16.dp), modifier = Modifier.fillMaxWidth().height(52.dp)) {
-                    Text("Collect Reward", style = MaterialTheme.typography.titleMedium)
+                    Text("Collect Reward", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
                 }
             }
             if (reward == null) {
@@ -835,33 +1043,98 @@ fun DailyChestOverlay(
 @Composable
 fun AchievementsOverlay(state: QuestUiState, onClose: () -> Unit) {
     BackHandler(onBack = onClose)
+    var filterMode by remember { mutableStateOf("ALL") }
+    val unlockedSet = state.profile.unlockedAchievements.toSet()
+    val totalCount = GameCatalog.ACHIEVEMENTS.size
+    val unlockedCount = GameCatalog.ACHIEVEMENTS.count { it.id in unlockedSet }
+    val filtered = remember(filterMode, unlockedSet) {
+        when (filterMode) {
+            "UNLOCKED" -> GameCatalog.ACHIEVEMENTS.filter { it.id in unlockedSet }
+            "LOCKED" -> GameCatalog.ACHIEVEMENTS.filter { it.id !in unlockedSet }
+            else -> GameCatalog.ACHIEVEMENTS
+        }
+    }
     Scaffold(
         topBar = {
             TopAppBar(
-                title = { Text("Achievements (${state.profile.unlockedAchievements.size}/${GameCatalog.ACHIEVEMENTS.size})") },
+                title = { Text("Achievements ($unlockedCount/$totalCount)") },
                 navigationIcon = { IconButton(onClick = onClose) { Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Back") } }
             )
         }
     ) { padding ->
-        LazyColumn(modifier = Modifier.fillMaxSize().padding(padding), contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            items(GameCatalog.ACHIEVEMENTS, key = { it.id }) { a ->
-                val unlocked = a.id in state.profile.unlockedAchievements
-                Surface(
-                    color = if (unlocked) MaterialTheme.colorScheme.tertiaryContainer else MaterialTheme.colorScheme.surface,
-                    shape = RoundedCornerShape(18.dp),
-                    modifier = Modifier.fillMaxWidth()
+        Column(
+            modifier = Modifier.fillMaxSize().padding(padding)
+        ) {
+            Surface(
+                color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                shape = RoundedCornerShape(18.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 10.dp)
+            ) {
+                Column(
+                    modifier = Modifier.padding(14.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    Row(modifier = Modifier.padding(16.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
-                        Icon(
-                            if (unlocked) Icons.Rounded.EmojiEvents else Icons.Rounded.Lock,
-                            contentDescription = null,
-                            tint = if (unlocked) Color(a.rarity.colorHex) else MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.size(30.dp)
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text("Mastery Progress", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+                        Text(
+                            "${if (totalCount == 0) 0 else (unlockedCount * 100) / totalCount}%",
+                            style = MaterialTheme.typography.labelLarge,
+                            color = MaterialTheme.colorScheme.primary
                         )
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(a.title, style = MaterialTheme.typography.titleMedium)
-                            Text(a.description, style = MaterialTheme.typography.bodySmall)
-                            Text("${a.rarity.label} · ${a.targetLabel}", style = MaterialTheme.typography.labelSmall, color = Color(a.rarity.colorHex))
+                    }
+                    LinearProgressIndicator(
+                        progress = { (unlockedCount.toFloat() / maxOf(1, totalCount).toFloat()).coerceIn(0f, 1f) },
+                        modifier = Modifier.fillMaxWidth().height(8.dp).clip(RoundedCornerShape(999.dp))
+                    )
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        FilterChip(
+                            selected = filterMode == "ALL",
+                            onClick = { filterMode = "ALL" },
+                            label = { Text("All ($totalCount)") }
+                        )
+                        FilterChip(
+                            selected = filterMode == "UNLOCKED",
+                            onClick = { filterMode = "UNLOCKED" },
+                            label = { Text("Unlocked ($unlockedCount)") }
+                        )
+                        FilterChip(
+                            selected = filterMode == "LOCKED",
+                            onClick = { filterMode = "LOCKED" },
+                            label = { Text("Locked (${totalCount - unlockedCount})") }
+                        )
+                    }
+                }
+            }
+            LazyColumn(
+                modifier = Modifier.weight(1f).fillMaxWidth(),
+                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                items(filtered, key = { it.id }) { a ->
+                    val unlocked = a.id in unlockedSet
+                    Surface(
+                        color = if (unlocked) MaterialTheme.colorScheme.tertiaryContainer else MaterialTheme.colorScheme.surface,
+                        shape = RoundedCornerShape(18.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Row(modifier = Modifier.padding(16.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+                            Icon(
+                                if (unlocked) Icons.Rounded.EmojiEvents else Icons.Rounded.Lock,
+                                contentDescription = null,
+                                tint = if (unlocked) Color(a.rarity.colorHex) else MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.size(30.dp)
+                            )
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(a.title, style = MaterialTheme.typography.titleMedium)
+                                Text(a.description, style = MaterialTheme.typography.bodySmall)
+                                Text("${a.rarity.label} · ${a.targetLabel}", style = MaterialTheme.typography.labelSmall, color = Color(a.rarity.colorHex))
+                            }
                         }
                     }
                 }

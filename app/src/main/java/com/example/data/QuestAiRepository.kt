@@ -34,6 +34,8 @@ private const val FALLBACK_MODEL_1 = "gemini-3.8-flash"
 private const val FALLBACK_MODEL_2 = "gemini-4-hydrogen"
 private const val PRIMARY_TIMEOUT_MS = 35_000L
 private const val FALLBACK_TIMEOUT_MS = 40_000L
+private const val DOC_PRIMARY_TIMEOUT_MS = 50_000L
+private const val DOC_FALLBACK_TIMEOUT_MS = 55_000L
 
 private data class ModelSpec(
     val name: String,
@@ -46,6 +48,12 @@ private val MODEL_CANDIDATES = listOf(
     ModelSpec(PRIMARY_MODEL_NAME, ThinkingLevel.MINIMAL, "MINIMAL", PRIMARY_TIMEOUT_MS),
     ModelSpec(FALLBACK_MODEL_1, ThinkingLevel.LOW, "LOW", FALLBACK_TIMEOUT_MS),
     ModelSpec(FALLBACK_MODEL_2, ThinkingLevel.LOW, "LOW", FALLBACK_TIMEOUT_MS)
+)
+
+private val DOC_MODEL_CANDIDATES = listOf(
+    ModelSpec(PRIMARY_MODEL_NAME, ThinkingLevel.LOW, "LOW", DOC_PRIMARY_TIMEOUT_MS),
+    ModelSpec(FALLBACK_MODEL_1, ThinkingLevel.LOW, "LOW", DOC_FALLBACK_TIMEOUT_MS),
+    ModelSpec(FALLBACK_MODEL_2, ThinkingLevel.LOW, "LOW", DOC_FALLBACK_TIMEOUT_MS)
 )
 
 private val QUIZ_MODEL_CANDIDATES = listOf(
@@ -119,7 +127,7 @@ class QuestAiRepository(
                     description = "High-yield, exam-testable core concepts and topics actually taught in the document (5 to 12 items)"
                 ),
                 "ocrText" to Schema.string(
-                    description = "Transcribed readable text from scanned pages if images were provided, otherwise empty string"
+                    description = "Faithful plain-text extraction of ALL substantive content from the attached PDF/pages (headings, names, monuments, rulers, dates, places, definitions, facts, formulas, tables, lists). Copy only what is actually written; never invent outside facts."
                 )
             ),
             optionalProperties = listOf("ocrText")
@@ -171,8 +179,9 @@ class QuestAiRepository(
                     description = "3 to 4 important concept-to-definition/unit/effect pairs ONLY for MATCHING questions, otherwise empty array"
                 ),
                 "hint" to Schema.string(description = "Helpful conceptual hint without giving away the answer"),
-                "explanation" to Schema.string(description = "Clear exam-style explanation justifying why the answer is correct (and key takeaway) using the PDF"),
-                "sourceRef" to Schema.string(description = "Exact document title and section/heading supporting this answer")
+                "explanation" to Schema.string(description = "Clear exam-style explanation justifying why the answer is correct (and key takeaway) using only facts present in the PDF"),
+                "sourceRef" to Schema.string(description = "Exact document title and section/heading supporting this answer"),
+                "evidenceQuote" to Schema.string(description = "Short verbatim phrase (3-25 words) copied directly from SOURCE PDF EXCERPTS that proves correctAnswer")
             ),
             optionalProperties = listOf("options", "matchPairs", "hint", "sourceRef")
         )
@@ -225,9 +234,10 @@ class QuestAiRepository(
                     put("hint", JSONObject().put("type", "STRING"))
                     put("explanation", JSONObject().put("type", "STRING"))
                     put("sourceRef", JSONObject().put("type", "STRING"))
+                    put("evidenceQuote", JSONObject().put("type", "STRING"))
                 }
             )
-            put("required", JSONArray(listOf("type", "topic", "difficulty", "prompt", "correctAnswer", "explanation")))
+            put("required", JSONArray(listOf("type", "topic", "difficulty", "prompt", "correctAnswer", "explanation", "evidenceQuote")))
         }
         put("type", "OBJECT")
         put(
@@ -304,25 +314,26 @@ class QuestAiRepository(
     )
 
     private val quizSystemPrompt =
-        "You are a senior academic examiner and textbook question-paper setter for King's Classes. " +
-            "Your ONLY job is to write high-yield, exam-oriented questions directly from the core examinable concepts inside the provided PDF excerpts. " +
-            "Think like a professor writing a real midterm, board, final, or competitive exam: test definitions, laws/principles/theorems, formulas/units/numericals, cause-and-effect, mechanisms/processes, comparisons/differences, exceptions, and real-world applications. " +
-            "NEVER write trivial or unimportant questions about author names, publisher/edition/copyright metadata, ISBNs, page numbers, table of contents entries, syllabus/course logistics, figure numbers, acknowledgements, preface fluff, or minor anecdotes. " +
-            "Every single question, answer, and explanation must be strictly grounded in the provided PDF text—never fabricate facts or drift off-topic. " +
-            "For multiple-choice questions, make every wrong option a plausible distractor based on closely related concepts or common student mistakes so students cannot guess blindly."
+        "You are a strict closed-book academic examiner for King's Classes. " +
+            "You have ZERO outside knowledge. Your ONLY source of truth is the SOURCE PDF EXCERPTS provided in the user message. " +
+            "Every single monument, building, place, person, ruler, dynasty, date, topic, term, formula, law, option, distractor, and explanation MUST come ONLY from what is literally written in those excerpts. " +
+            "Never introduce outside examples, related monuments, famous facts, or chapters that are not explicitly mentioned in the PDF text—even as wrong MCQ options. " +
+            "Prioritize exam-worthy concepts actually taught in the PDF: definitions, facts, builders/dates/locations (when in the PDF), formulas/units/numericals, cause-and-effect, comparisons, exceptions, and applications. " +
+            "NEVER ask trivial questions about author names, publisher/edition/copyright metadata, ISBNs, page numbers, table of contents, acknowledgements, or preface fluff. " +
+            "For every question, copy a short verbatim evidenceQuote directly from the SOURCE PDF EXCERPTS that proves the correct answer."
 
     private val docModels by lazy {
-        MODEL_CANDIDATES.map { it to buildModel(it, docAnalysisSchema, maxTokens = 4096) }
+        DOC_MODEL_CANDIDATES.map { it to buildModel(it, docAnalysisSchema, maxTokens = 8192) }
     }
     private val quizModels by lazy {
         QUIZ_MODEL_CANDIDATES.map { it to buildModel(it, quizSchema, maxTokens = 8192, sysInstruction = quizSystemPrompt) }
     }
 
     private val flashcardSystemPrompt =
-        "You are an expert exam revision coach for King's Classes. " +
-            "Create crisp, high-yield active-recall flashcards ONLY from the core examinable concepts inside the provided PDF excerpts. " +
-            "Prioritize definitions, formulas & SI units, laws/principles, key differences, cause-and-effect, mechanisms/steps, and common exam traps/exceptions. " +
-            "Never create cards about author names, publisher/copyright/ISBN metadata, page numbers, table of contents, acknowledgements, or trivia. " +
+        "You are a strict closed-book exam revision coach for King's Classes. " +
+            "Create crisp, high-yield active-recall flashcards using ONLY facts, terms, names, dates, formulas, and concepts that literally appear in the provided SOURCE PDF EXCERPTS. " +
+            "Never add outside topics, examples, or knowledge not present in the PDF. " +
+            "Never create cards about author names, publisher/copyright/ISBN metadata, page numbers, table of contents, or acknowledgements. " +
             "Keep the front short and focused (one clear question or term), and keep the back accurate, concise, and easy to memorize."
 
     private val flashcardModels by lazy {
@@ -570,18 +581,37 @@ class QuestAiRepository(
     suspend fun analyzeDocument(
         title: String,
         extractedText: String,
+        pdfBytes: ByteArray? = null,
+        isLocalTextUnreadable: Boolean = false,
         scannedPages: List<Bitmap> = emptyList()
     ): Result<DocumentAnalysisResult> = try {
-        val excerpt = selectExamContext(extractedText, emptyList(), maxChars = 42_000)
+        val hasRawPdf = pdfBytes != null && pdfBytes.isNotEmpty()
+        val useLocalText = !isLocalTextUnreadable && extractedText.isNotBlank()
+        val excerpt = if (useLocalText && !hasRawPdf) {
+            selectExamContext(extractedText, emptyList(), maxChars = 42_000)
+        } else if (useLocalText) {
+            selectExamContext(extractedText, emptyList(), maxChars = 16_000)
+        } else {
+            ""
+        }
+
+        if (!hasRawPdf && scannedPages.isEmpty() && excerpt.isBlank()) {
+            return Result.failure(
+                IllegalStateException("Could not read text from this PDF. Please try a clearer PDF file.")
+            )
+        }
+
         val promptInstructions = buildString {
-            appendLine("Analyze the study document titled \"$title\" for exam preparation.")
-            appendLine("Extract a concise summary, major academic chapters/headings, and distinct high-yield, EXAM-TESTABLE topics.")
-            appendLine("Ignore front-matter/metadata (cover page, copyright, ISBN, acknowledgements, preface, table of contents, references, index).")
-            appendLine("Only report substantive concepts actually taught in the provided text or page images. Do not invent topics.")
-            if (scannedPages.isNotEmpty()) {
-                appendLine("This PDF appears to be scanned/image-based. Transcribe the key readable text from the attached pages into ocrText.")
+            appendLine("Read ONLY the attached study PDF / page images / document text below for exam preparation.")
+            appendLine("STRICT CLOSED-BOOK GROUNDING RULES:")
+            appendLine("- Extract summary, major chapters/headings, and distinct high-yield EXAM-TESTABLE topics ONLY from what is literally written inside the provided PDF/pages/text.")
+            appendLine("- NEVER guess, assume, or add any topic, monument, person, place, date, or concept from the filename/title or outside knowledge.")
+            appendLine("- Ignore front-matter/metadata (cover page, copyright, ISBN, acknowledgements, preface, table of contents, references, index).")
+            appendLine("- If the PDF/pages are blank or completely unreadable, return empty arrays for chapters and topics and an empty string for ocrText.")
+            if (hasRawPdf || scannedPages.isNotEmpty()) {
+                appendLine("- IMPORTANT: In ocrText, write out ALL substantive chapter facts and readable prose directly from the attached PDF/pages (every section heading, monument/topic name, builder, dynasty, location, year, architectural/key feature, definition, formula, list, table entry, and exam point). Do NOT summarize away specific names or facts, and do NOT invent anything.")
             }
-            if (excerpt.isNotBlank()) {
+            if (excerpt.isNotBlank() && !hasRawPdf) {
                 appendLine("\n--- DOCUMENT TEXT ---\n$excerpt")
             }
         }
@@ -590,28 +620,44 @@ class QuestAiRepository(
         val jsonString = if (personalKey.isNotEmpty()) {
             val parts = JSONArray().apply {
                 put(JSONObject().put("text", promptInstructions))
-                scannedPages.take(3).forEach { bmp ->
+                if (hasRawPdf) {
                     put(
                         JSONObject().put(
                             "inlineData",
                             JSONObject()
-                                .put("mimeType", "image/jpeg")
-                                .put("data", bitmapToBase64Jpeg(bmp))
+                                .put("mimeType", "application/pdf")
+                                .put("data", Base64.encodeToString(pdfBytes, Base64.NO_WRAP))
                         )
                     )
+                } else {
+                    scannedPages.take(10).forEach { bmp ->
+                        put(
+                            JSONObject().put(
+                                "inlineData",
+                                JSONObject()
+                                    .put("mimeType", "image/jpeg")
+                                    .put("data", bitmapToBase64Jpeg(bmp))
+                            )
+                        )
+                    }
                 }
             }
             val contents = JSONArray().put(JSONObject().put("role", "user").put("parts", parts))
             callWithPersonalKey(
                 apiKey = personalKey,
                 contents = contents,
-                maxTokens = 4096,
-                responseSchema = docAnalysisSchemaJson()
+                maxTokens = 8192,
+                responseSchema = docAnalysisSchemaJson(),
+                candidates = DOC_MODEL_CANDIDATES
             )
         } else {
             val promptContent = content {
                 text(promptInstructions)
-                scannedPages.take(3).forEach { image(it) }
+                if (hasRawPdf) {
+                    inlineData(pdfBytes!!, "application/pdf")
+                } else {
+                    scannedPages.take(10).forEach { image(it) }
+                }
             }
             runFirebaseWithFallback(docModels) { model ->
                 val buffer = StringBuilder()
@@ -626,7 +672,7 @@ class QuestAiRepository(
             Result.failure(IllegalStateException("AI returned an empty analysis."))
         } else {
             val json = JSONObject(jsonString)
-            val summary = json.optString("summary", "Study document analyzed.").trim().take(3800)
+            val summary = json.optString("summary", "").trim().take(3800)
             val chaptersArr = json.optJSONArray("chapters")
             val chapters = buildList {
                 if (chaptersArr != null) {
@@ -635,7 +681,7 @@ class QuestAiRepository(
                         if (c.isNotBlank() && size < 20) add(c.take(100))
                     }
                 }
-            }.ifEmpty { listOf(title.take(80)) }
+            }
 
             val topicsArr = json.optJSONArray("topics")
             val topics = buildList {
@@ -645,7 +691,7 @@ class QuestAiRepository(
                         if (t.isNotBlank() && size < 24) add(t.take(100))
                     }
                 }
-            }.distinct().ifEmpty { chapters.take(5) }
+            }.distinct()
 
             val ocrText = json.optString("ocrText", "").trim().take(120_000)
             Result.success(DocumentAnalysisResult(summary, chapters, topics, ocrText))
@@ -679,52 +725,60 @@ class QuestAiRepository(
         }
         val combinedContext = buildString {
             usableDocs.forEach { doc ->
-                val raw = doc.extractedText.ifBlank { doc.summary }
-                val slice = selectExamContext(raw, targetTopics, maxChars = perDocBudget)
-                if (slice.isNotBlank()) {
-                    appendLine("=== DOCUMENT: ${doc.title} ===")
-                    appendLine(slice)
-                    appendLine()
+                val raw = doc.extractedText.trim()
+                if (raw.length >= 60 && com.example.core.PdfTextExtractor.isReadableText(raw)) {
+                    val slice = selectExamContext(raw, targetTopics, maxChars = perDocBudget)
+                    if (slice.isNotBlank()) {
+                        appendLine("=== DOCUMENT: ${doc.title} ===")
+                        appendLine(slice)
+                        appendLine()
+                    }
                 }
             }
         }.take(55_000)
 
+        if (combinedContext.count { it.isLetterOrDigit() } < 80) {
+            return Result.failure(
+                IllegalStateException(
+                    "This PDF does not have readable text saved yet. Please delete and re-upload it in Library so King's Classes can read every page directly."
+                )
+            )
+        }
+
         val promptText = buildString {
-            appendLine("Generate exactly $count HIGH-YIELD, EXAM-ORIENTED quiz questions strictly from the uploaded PDF excerpts below.")
+            appendLine("Generate exactly $count HIGH-YIELD, EXAM-ORIENTED quiz questions using ONLY the SOURCE PDF EXCERPTS below.")
             appendLine("Quiz Mode: ${mode.title}.")
             appendLine(
                 "Target Difficulty: ${difficulty.label} " +
-                    "(Easy=core definitions/laws/key terms, Medium=conceptual understanding/comparisons/application, " +
+                    "(Easy=core definitions/key facts/terms, Medium=conceptual understanding/comparisons/application, " +
                     "Hard=multi-step reasoning/numericals/exceptions/case scenarios, Expert=deep synthesis/tricky exam traps/multi-concept integration)."
             )
             if (selectedTopics.isNotEmpty()) {
-                appendLine("Focus on these core syllabus topics: ${selectedTopics.joinToString(", ")}")
+                appendLine("Focus on these topics (ONLY where actually present in the PDF excerpts below): ${selectedTopics.joinToString(", ")}")
             }
             if (weakTopics.isNotEmpty()) {
-                appendLine("Prioritize high-yield revision on these weak topics: ${weakTopics.joinToString(", ")}")
+                appendLine("Prioritize revision on these weak topics (ONLY where actually present in the PDF excerpts below): ${weakTopics.joinToString(", ")}")
             }
             appendLine("Question mix: emphasize MULTIPLE_CHOICE (majority) plus TRUE_FALSE, FILL_BLANK, MATCHING, and SHORT_ANSWER.")
-            appendLine("STRICT EXAM-SETTER RULES:")
-            appendLine("- Ground EVERY question strictly in the substantive academic content of the PDF excerpts below. Never ask about outside knowledge.")
-            appendLine("- Ask ONLY IMPORTANT, EXAM-WORTHY concepts: definitions, formulas/units/calculations, laws/principles, cause-and-effect, mechanisms/steps, differences/comparisons, classifications, exceptions, and practical/problem-solving applications.")
-            appendLine("- NEVER ask trivial questions about author names, edition/year/publisher, ISBN, page numbers, table of contents, course overview, figure/table numbers, acknowledgements, preface fluff, or minor passing anecdotes.")
-            appendLine("- Self-check EVERY question before returning it: 'Would a teacher/examiner put this on a real exam paper?' If NO, replace it with a core concept from the PDF.")
-            appendLine("- For MULTIPLE_CHOICE: provide exactly 4 distinct options of similar length/tone; make the 3 distractors plausible exam traps (related terms or common misconceptions from the PDF, never silly/obvious wrong answers); set correctAnswer to the EXACT text of the right option.")
-            appendLine("- For TRUE_FALSE: test a meaningful conceptual rule, condition, or common misconception (set options to [\"True\", \"False\"] and correctAnswer to \"True\" or \"False\").")
-            appendLine("- For FILL_BLANK: include \"____\" in prompt and blank out an important technical term, formula component, unit, law, or key value (not a generic filler word).")
-            appendLine("- For MATCHING: include 3 or 4 important concept-to-definition/property/unit/effect pairs and leave options empty.")
-            appendLine("- For SHORT_ANSWER: ask a concise exam question (define / state / explain why / differentiate / calculate) and put a crisp marking-scheme answer in correctAnswer.")
-            appendLine("- Spread questions across different excerpts/sections of the PDF so the whole uploaded material is tested thoroughly.")
-            appendLine("- Provide a helpful conceptual hint, a clear exam-ready explanation, and cite the document title + section/excerpt in sourceRef.")
+            appendLine("STRICT CLOSED-BOOK PDF-ONLY RULES:")
+            appendLine("- EVERY SINGLE monument, building, place, person, ruler, dynasty, date, term, formula, law, and concept mentioned in the question, ALL options/distractors, correctAnswer, and explanation MUST literally appear in the SOURCE PDF EXCERPTS below.")
+            appendLine("- NEVER introduce outside topics, famous monuments, people, or facts that are NOT written in the PDF excerpts—even as wrong MCQ options.")
+            appendLine("- If the PDF mentions only a few items, ask deeper exam questions about the specific details, dates, builders, locations, features, and comparisons written in the PDF instead of bringing in outside topics.")
+            appendLine("- Ask ONLY IMPORTANT, EXAM-WORTHY concepts (definitions, key facts, dates/builders/locations when present, formulas/units, laws, cause-and-effect, mechanisms, comparisons, classifications, exceptions, applications).")
+            appendLine("- NEVER ask trivial questions about author names, edition/year/publisher, ISBN, page numbers, table of contents, figure/table numbers, acknowledgements, or preface fluff.")
+            appendLine("- For EVERY question, copy a short verbatim `evidenceQuote` (3-25 words) straight from the SOURCE PDF EXCERPTS proving `correctAnswer`. If you cannot quote it directly from the excerpts, DO NOT include that question.")
+            appendLine("- For MULTIPLE_CHOICE: provide exactly 4 distinct options of similar length/tone drawn ONLY from concepts/names/values inside the PDF excerpts; set correctAnswer to the EXACT text of the right option.")
+            appendLine("- For TRUE_FALSE: test a meaningful factual/conceptual statement from the PDF (set options to [\"True\", \"False\"] and correctAnswer to \"True\" or \"False\").")
+            appendLine("- For FILL_BLANK: include \"____\" in prompt and blank out an important term, name, date, formula component, unit, or value from the PDF.")
+            appendLine("- For MATCHING: include 3 or 4 pairs strictly from the PDF excerpts and leave options empty.")
+            appendLine("- For SHORT_ANSWER: ask a concise exam question and put a crisp marking-scheme answer strictly from the PDF in correctAnswer.")
+            appendLine("- Spread questions across different excerpts/sections of the PDF.")
+            appendLine("- Provide a helpful hint, a clear exam-ready explanation, and cite the document title + section/excerpt in sourceRef.")
             if (recentPrompts.isNotEmpty()) {
                 appendLine("Do NOT repeat or paraphrase these recent questions:")
                 recentPrompts.take(10).forEach { appendLine("- ${it.take(120)}") }
             }
-            if (combinedContext.isNotBlank()) {
-                appendLine("\n--- SOURCE PDF EXCERPTS ---\n$combinedContext")
-            } else {
-                appendLine("\nNote: No PDF text was extracted; generate core exam-oriented conceptual questions strictly on the selected topics.")
-            }
+            appendLine("\n--- SOURCE PDF EXCERPTS ---\n$combinedContext")
         }
 
         val personalKey = personalApiKeyProvider().trim()
@@ -755,9 +809,9 @@ class QuestAiRepository(
         if (jsonString.isBlank()) {
             Result.failure(IllegalStateException("AI returned an empty quiz."))
         } else {
-            val parsed = parseQuizQuestions(jsonString, selectedTopics, difficulty)
+            val parsed = parseQuizQuestions(jsonString, selectedTopics, difficulty, combinedContext)
             if (parsed.isEmpty()) {
-                Result.failure(IllegalStateException("Could not validate generated quiz questions. Please try again."))
+                Result.failure(IllegalStateException("Could not verify generated questions against your PDF text. Please try again."))
             } else {
                 Result.success(parsed)
             }
@@ -772,13 +826,36 @@ class QuestAiRepository(
         Result.failure(e)
     }
 
+    private fun isQuoteGrounded(evidenceQuote: String, normalizedSource: String): Boolean {
+        val quote = evidenceQuote.trim()
+        if (quote.length < 4) return false
+        val normQuote = quote.lowercase().replace(Regex("[^a-z0-9\\s]"), " ").replace(Regex("\\s+"), " ").trim()
+        if (normQuote.length >= 6 && normQuote in normalizedSource) return true
+        val stopWords = setOf(
+            "the", "and", "for", "that", "this", "with", "from", "are", "was", "were",
+            "have", "has", "had", "been", "into", "about", "which", "their", "they", "also"
+        )
+        val keywords = normQuote.split(" ")
+            .filter { it.length >= 4 && it !in stopWords }
+            .distinct()
+        if (keywords.isEmpty()) return true
+        val matched = keywords.count { it in normalizedSource }
+        // Require at least half of significant evidence words (min 1) to literally appear in the PDF
+        val minNeeded = maxOf(1, (keywords.size + 1) / 2)
+        return matched >= minNeeded
+    }
+
     private fun parseQuizQuestions(
         rawJson: String,
         fallbackTopics: List<String>,
-        fallbackDifficulty: DifficultyLevel
+        fallbackDifficulty: DifficultyLevel,
+        sourceContext: String
     ): List<QuizQuestion> {
         val root = JSONObject(rawJson)
         val arr = root.optJSONArray("questions") ?: return emptyList()
+        val normalizedSource = sourceContext.lowercase()
+            .replace(Regex("[^a-z0-9\\s]"), " ")
+            .replace(Regex("\\s+"), " ")
         val seenPrompts = mutableSetOf<String>()
         val result = mutableListOf<QuizQuestion>()
 
@@ -786,6 +863,11 @@ class QuestAiRepository(
             val obj = arr.optJSONObject(i) ?: continue
             val prompt = obj.optString("prompt").trim()
             if (prompt.length < 6) continue
+            val evidenceQuote = obj.optString("evidenceQuote", "").trim()
+            if (normalizedSource.isNotBlank() && evidenceQuote.isNotBlank() && !isQuoteGrounded(evidenceQuote, normalizedSource)) {
+                Log.w(AI_TAG, "Dropped ungrounded quiz question (evidence not in PDF): $evidenceQuote")
+                continue
+            }
             val normPrompt = prompt.lowercase()
             if (!seenPrompts.add(normPrompt)) continue
 
@@ -869,34 +951,41 @@ class QuestAiRepository(
         }
         val combinedContext = buildString {
             usableDocs.forEach { doc ->
-                val raw = doc.extractedText.ifBlank { doc.summary }
-                val slice = selectExamContext(raw, selectedTopics, maxChars = perDocBudget)
-                if (slice.isNotBlank()) {
-                    appendLine("=== DOCUMENT: ${doc.title} ===")
-                    appendLine(slice)
-                    appendLine()
+                val raw = doc.extractedText.trim()
+                if (raw.length >= 60 && com.example.core.PdfTextExtractor.isReadableText(raw)) {
+                    val slice = selectExamContext(raw, selectedTopics, maxChars = perDocBudget)
+                    if (slice.isNotBlank()) {
+                        appendLine("=== DOCUMENT: ${doc.title} ===")
+                        appendLine(slice)
+                        appendLine()
+                    }
                 }
             }
         }.take(52_000)
 
+        if (combinedContext.count { it.isLetterOrDigit() } < 80) {
+            return Result.failure(
+                IllegalStateException(
+                    "This PDF does not have readable text saved yet. Please delete and re-upload it in Library first."
+                )
+            )
+        }
+
         val primaryDoc = usableDocs.firstOrNull()
         val promptText = buildString {
-            appendLine("Create exactly $safeCount HIGH-YIELD, EXAM-ORIENTED flashcards strictly from the PDF excerpts below.")
+            appendLine("Create exactly $safeCount HIGH-YIELD, EXAM-ORIENTED flashcards using ONLY the SOURCE PDF EXCERPTS below.")
             if (selectedTopics.isNotEmpty()) {
-                appendLine("Focus on these syllabus topics: ${selectedTopics.joinToString(", ")}")
+                appendLine("Focus on these topics (ONLY where actually present in the PDF excerpts): ${selectedTopics.joinToString(", ")}")
             }
-            appendLine("RULES:")
-            appendLine("- Each card must test one important concept: definition, formula/unit, theorem/law, difference, process step, or exception.")
+            appendLine("STRICT CLOSED-BOOK RULES:")
+            appendLine("- Every single name, monument, place, date, term, formula, and fact MUST literally appear in the PDF excerpts below. Never add outside topics.")
+            appendLine("- Each card must test one important concept: definition, key fact, formula/unit, theorem/law, difference, process step, or exception.")
             appendLine("- Skip cover pages, copyright, author names, TOC, references, and unimportant trivia.")
             appendLine("- front: concise prompt/term/question (max ~150 chars).")
             appendLine("- back: crisp, accurate, exam-ready explanation/answer (max ~400 chars).")
             appendLine("- hint: brief memory trigger without revealing the full answer.")
             appendLine("- Spread cards across different sections of the PDF.")
-            if (combinedContext.isNotBlank()) {
-                appendLine("\n--- SOURCE PDF EXCERPTS ---\n$combinedContext")
-            } else {
-                appendLine("\nNote: No extracted text available; generate concise exam revision flashcards strictly on the selected topics.")
-            }
+            appendLine("\n--- SOURCE PDF EXCERPTS ---\n$combinedContext")
         }
 
         val personalKey = personalApiKeyProvider().trim()
@@ -1041,34 +1130,40 @@ class QuestAiRepository(
         }
         val combinedContext = buildString {
             usableDocs.forEach { doc ->
-                val raw = doc.extractedText.ifBlank { doc.summary }
-                val slice = selectExamContext(raw, selectedTopics, maxChars = perDocBudget)
-                if (slice.isNotBlank()) {
-                    appendLine("=== DOCUMENT: ${doc.title} ===")
-                    appendLine(slice)
-                    appendLine()
+                val raw = doc.extractedText.trim()
+                if (raw.length >= 60 && com.example.core.PdfTextExtractor.isReadableText(raw)) {
+                    val slice = selectExamContext(raw, selectedTopics, maxChars = perDocBudget)
+                    if (slice.isNotBlank()) {
+                        appendLine("=== DOCUMENT: ${doc.title} ===")
+                        appendLine(slice)
+                        appendLine()
+                    }
                 }
             }
         }.take(45_000)
 
+        if (combinedContext.count { it.isLetterOrDigit() } < 80) {
+            return Result.failure(
+                IllegalStateException(
+                    "This PDF does not have readable text saved yet. Please delete and re-upload it in Library so Kat AI can teach from every page."
+                )
+            )
+        }
+
         val promptText = buildString {
             appendLine("You are Kat AI preparing TWO students for an upcoming 5-question timed 1v1 exam battle.")
-            appendLine("Write a clear, complete, easy-to-scan pre-battle study guide grounded STRICTLY in the PDF excerpts below so both players can understand every important concept before the battle begins.")
+            appendLine("Write a clear, complete, easy-to-scan pre-battle study guide grounded STRICTLY in the SOURCE PDF EXCERPTS below.")
             if (selectedTopics.isNotEmpty()) {
-                appendLine("Priority topics: ${selectedTopics.joinToString(", ")}")
+                appendLine("Priority topics (ONLY where actually present in the PDF): ${selectedTopics.joinToString(", ")}")
             }
             appendLine("Use these clean headings (plain text with bullet points, no markdown tables):")
             appendLine("1. Big Picture Summary")
-            appendLine("2. Core Definitions & Laws")
-            appendLine("3. Key Formulas, Units & Values (if present)")
+            appendLine("2. Core Facts, Definitions & Laws")
+            appendLine("3. Key Formulas, Dates, Places & Values (only if present)")
             appendLine("4. Important Differences & Relationships")
             appendLine("5. Common Exam Traps & Quick Tips")
-            appendLine("Keep it crisp, accurate, and high-yield (under 5,000 characters). Never fabricate facts outside the PDF.")
-            if (combinedContext.isNotBlank()) {
-                appendLine("\n--- SOURCE PDF EXCERPTS ---\n$combinedContext")
-            } else {
-                appendLine("\nNote: No extracted PDF text available; explain the priority topics clearly for exam prep.")
-            }
+            appendLine("Keep it crisp, accurate, and high-yield (under 5,000 characters). NEVER mention any monument, topic, name, or fact that does not literally appear in the PDF excerpts below.")
+            appendLine("\n--- SOURCE PDF EXCERPTS ---\n$combinedContext")
         }
 
         val personalKey = personalApiKeyProvider().trim()

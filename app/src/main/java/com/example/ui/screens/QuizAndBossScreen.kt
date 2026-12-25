@@ -1,8 +1,15 @@
 package com.example.ui.screens
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -73,7 +80,12 @@ import com.example.data.QuizMode
 import com.example.data.QuizResultSummary
 import com.example.data.UserProfile
 import com.example.ui.components.AccuracyRing
+import com.example.ui.components.ConfettiBurstOverlay
+import com.example.ui.components.CountUpText
 import com.example.ui.components.QuestAvatar
+import com.example.ui.components.RadiantBurstAura
+import com.example.ui.components.StaggeredEntrance
+import com.example.ui.components.VictoryPopIn
 import com.example.ui.theme.HeartCrimson
 import com.example.ui.theme.StreakFlame
 
@@ -220,45 +232,56 @@ fun QuizAndBossScreen(
                 }
             }
 
-            // Question meta chips
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                Surface(color = MaterialTheme.colorScheme.primaryContainer, shape = RoundedCornerShape(999.dp)) {
+            AnimatedContent(
+                targetState = index,
+                transitionSpec = {
+                    (fadeIn(tween(210)) + slideInHorizontally(tween(240)) { it / 5 }) togetherWith
+                        (fadeOut(tween(140)) + slideOutHorizontally(tween(180)) { -it / 6 })
+                },
+                label = "quiz_question_transition"
+            ) { _ ->
+                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    // Question meta chips
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Surface(color = MaterialTheme.colorScheme.primaryContainer, shape = RoundedCornerShape(999.dp)) {
+                            Text(
+                                "Q${index + 1}/${quiz.questions.size}",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                            )
+                        }
+                        Surface(color = MaterialTheme.colorScheme.secondaryContainer, shape = RoundedCornerShape(999.dp)) {
+                            Text(
+                                q.difficulty.label,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSecondaryContainer,
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                            )
+                        }
+                        Surface(color = MaterialTheme.colorScheme.tertiaryContainer, shape = RoundedCornerShape(999.dp)) {
+                            Text(
+                                q.type.label,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onTertiaryContainer,
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                            )
+                        }
+                    }
+
                     Text(
-                        "Q${index + 1}/${quiz.questions.size}",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onPrimaryContainer,
-                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                        text = q.topic,
+                        style = MaterialTheme.typography.labelLarge,
+                        color = if (isBoss) Color(0xFF34D399) else MaterialTheme.colorScheme.primary
                     )
-                }
-                Surface(color = MaterialTheme.colorScheme.secondaryContainer, shape = RoundedCornerShape(999.dp)) {
+
                     Text(
-                        q.difficulty.label,
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSecondaryContainer,
-                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
-                    )
-                }
-                Surface(color = MaterialTheme.colorScheme.tertiaryContainer, shape = RoundedCornerShape(999.dp)) {
-                    Text(
-                        q.type.label,
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onTertiaryContainer,
-                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                        text = q.prompt,
+                        style = MaterialTheme.typography.headlineSmall,
+                        color = if (isBoss) Color.White else MaterialTheme.colorScheme.onSurface
                     )
                 }
             }
-
-            Text(
-                text = q.topic,
-                style = MaterialTheme.typography.labelLarge,
-                color = if (isBoss) Color(0xFF34D399) else MaterialTheme.colorScheme.primary
-            )
-
-            Text(
-                text = q.prompt,
-                style = MaterialTheme.typography.headlineSmall,
-                color = if (isBoss) Color.White else MaterialTheme.colorScheme.onSurface
-            )
 
             // Answer Controls by Question Type
             when (q.type) {
@@ -512,91 +535,138 @@ fun QuizResultScreen(
     BackHandler(onBack = onDone)
     val accuracy = if (summary.totalQuestions == 0) 0 else (summary.correctCount * 100) / summary.totalQuestions
     val leveledUp = summary.newLevel > summary.previousLevel
+    val celebrate = leveledUp || summary.bossDefeated || accuracy >= 70
 
-    Column(
+    Box(
         modifier = Modifier
             .fillMaxSize()
             .background(MaterialTheme.colorScheme.background)
-            .statusBarsPadding()
-            .navigationBarsPadding()
-            .verticalScroll(rememberScrollState())
-            .padding(20.dp),
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(16.dp)
     ) {
-        Spacer(Modifier.height(8.dp))
-        QuestAvatar(
-            skinId = profile.equippedSkin,
-            hairId = profile.equippedHair,
-            outfitId = profile.equippedOutfit,
-            accessoryId = profile.equippedAccessory,
-            backgroundId = profile.equippedBackground,
-            size = 96.dp,
-            borderColor = if (leveledUp || summary.bossDefeated) Color(0xFFFBBF24) else MaterialTheme.colorScheme.primary,
-            borderWidth = 4.dp
-        )
+        if (celebrate) {
+            ConfettiBurstOverlay(
+                triggerKey = "${summary.title}_${summary.correctCount}_${summary.xpEarned}",
+                particleCount = if (summary.bossDefeated || leveledUp || accuracy == 100) 80 else 52,
+                originYFraction = 0.25f,
+                modifier = Modifier.fillMaxSize()
+            )
+        }
 
-        Text(
-            text = when {
-                summary.mode == QuizMode.BOSS_BATTLE && summary.bossDefeated -> "Boss Defeated!"
-                summary.mode == QuizMode.BOSS_BATTLE -> "Keep Training!"
-                leveledUp -> "Level Up! Lv.${summary.newLevel}"
-                accuracy == 100 -> "Flawless Run!"
-                else -> "Quest Complete!"
-            },
-            style = MaterialTheme.typography.displaySmall,
-            textAlign = TextAlign.Center
-        )
-
-        Text(
-            text = summary.title,
-            style = MaterialTheme.typography.bodyLarge,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            textAlign = TextAlign.Center
-        )
-
-        Surface(
-            color = MaterialTheme.colorScheme.surface,
-            shape = RoundedCornerShape(24.dp),
-            tonalElevation = 2.dp,
-            modifier = Modifier.fillMaxWidth()
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .statusBarsPadding()
+                .navigationBarsPadding()
+                .verticalScroll(rememberScrollState())
+                .padding(20.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(16.dp)
         ) {
-            Row(
-                modifier = Modifier.padding(20.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceEvenly
+            Spacer(Modifier.height(4.dp))
+            Box(
+                modifier = Modifier.size(164.dp),
+                contentAlignment = Alignment.Center
             ) {
-                AccuracyRing(accuracyPercent = accuracy, size = 86.dp)
-                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Text("Score: ${summary.correctCount} / ${summary.totalQuestions}", style = MaterialTheme.typography.titleMedium)
-                    Text("+${summary.xpEarned} XP", style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.primary)
-                    Text("+${summary.coinsEarned} Coins", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.tertiary)
-                    if (summary.streakUpdatedTo > 0L) {
-                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                            Icon(Icons.Rounded.LocalFireDepartment, contentDescription = null, tint = StreakFlame, modifier = Modifier.size(16.dp))
-                            Text("${summary.streakUpdatedTo}d streak", style = MaterialTheme.typography.labelLarge)
+                RadiantBurstAura(
+                    color = if (leveledUp || summary.bossDefeated) Color(0xFFFBBF24) else MaterialTheme.colorScheme.primary,
+                    active = celebrate,
+                    modifier = Modifier.fillMaxSize()
+                )
+                VictoryPopIn(triggerKey = "${summary.title}_${summary.newLevel}") {
+                    QuestAvatar(
+                        skinId = profile.equippedSkin,
+                        hairId = profile.equippedHair,
+                        outfitId = profile.equippedOutfit,
+                        accessoryId = profile.equippedAccessory,
+                        backgroundId = profile.equippedBackground,
+                        size = 96.dp,
+                        borderColor = if (leveledUp || summary.bossDefeated) Color(0xFFFBBF24) else MaterialTheme.colorScheme.primary,
+                        borderWidth = 4.dp,
+                        gender = profile.avatarGender
+                    )
+                }
+            }
+
+            VictoryPopIn(triggerKey = "headline_${summary.correctCount}", delayMs = 100) {
+                Text(
+                    text = when {
+                        summary.mode == QuizMode.BOSS_BATTLE && summary.bossDefeated -> "Boss Defeated!"
+                        summary.mode == QuizMode.BOSS_BATTLE -> "Keep Training!"
+                        leveledUp -> "Level Up! Lv.${summary.newLevel}"
+                        accuracy == 100 -> "Flawless Run!"
+                        else -> "Quest Complete!"
+                    },
+                    style = MaterialTheme.typography.displaySmall,
+                    textAlign = TextAlign.Center
+                )
+            }
+
+            Text(
+                text = summary.title,
+                style = MaterialTheme.typography.bodyLarge,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                textAlign = TextAlign.Center
+            )
+
+            StaggeredEntrance(index = 1, offsetYPx = 22f) {
+                Surface(
+                    color = MaterialTheme.colorScheme.surface,
+                    shape = RoundedCornerShape(24.dp),
+                    tonalElevation = 2.dp,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Row(
+                        modifier = Modifier.padding(20.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceEvenly
+                    ) {
+                        AccuracyRing(accuracyPercent = accuracy, size = 86.dp)
+                        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Text("Score: ${summary.correctCount} / ${summary.totalQuestions}", style = MaterialTheme.typography.titleMedium)
+                            CountUpText(
+                                target = summary.xpEarned,
+                                prefix = "+",
+                                suffix = " XP",
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.primary
+                            )
+                            CountUpText(
+                                target = summary.coinsEarned,
+                                prefix = "+",
+                                suffix = " Coins",
+                                style = MaterialTheme.typography.labelLarge,
+                                fontWeight = FontWeight.SemiBold,
+                                color = MaterialTheme.colorScheme.tertiary
+                            )
+                            if (summary.streakUpdatedTo > 0L) {
+                                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                                    Icon(Icons.Rounded.LocalFireDepartment, contentDescription = null, tint = StreakFlame, modifier = Modifier.size(16.dp))
+                                    Text("${summary.streakUpdatedTo}d streak", style = MaterialTheme.typography.labelLarge)
+                                }
+                            }
+                            if (summary.heartsRestored > 0) {
+                                Text("+${summary.heartsRestored} Heart Restored!", style = MaterialTheme.typography.labelLarge, color = HeartCrimson)
+                            }
                         }
-                    }
-                    if (summary.heartsRestored > 0) {
-                        Text("+${summary.heartsRestored} Heart Restored!", style = MaterialTheme.typography.labelLarge, color = HeartCrimson)
                     }
                 }
             }
-        }
 
         if (summary.newAchievements.isNotEmpty()) {
-            Surface(
-                color = MaterialTheme.colorScheme.tertiaryContainer,
-                shape = RoundedCornerShape(20.dp),
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Icon(Icons.Rounded.EmojiEvents, contentDescription = null, tint = MaterialTheme.colorScheme.onTertiaryContainer)
-                        Text("New Achievements!", style = MaterialTheme.typography.titleMedium)
-                    }
-                    summary.newAchievements.forEach { a ->
-                        Text("• ${a.title} — ${a.description}", style = MaterialTheme.typography.bodyMedium)
+            VictoryPopIn(triggerKey = "ach_${summary.newAchievements.size}", delayMs = 220) {
+                Surface(
+                    color = MaterialTheme.colorScheme.tertiaryContainer,
+                    shape = RoundedCornerShape(20.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Icon(Icons.Rounded.EmojiEvents, contentDescription = null, tint = MaterialTheme.colorScheme.onTertiaryContainer)
+                            Text("New Achievements!", style = MaterialTheme.typography.titleMedium)
+                        }
+                        summary.newAchievements.forEach { a ->
+                            Text("• ${a.title} — ${a.description}", style = MaterialTheme.typography.bodyMedium)
+                        }
                     }
                 }
             }
@@ -638,6 +708,7 @@ fun QuizResultScreen(
             modifier = Modifier.fillMaxWidth().height(54.dp).testTag("result_done_button")
         ) {
             Text("Back to King's Classes", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+        }
         }
     }
 }

@@ -68,7 +68,12 @@ import com.example.data.BattleQuestionBreakdown
 import com.example.data.FriendBattle
 import com.example.data.QuestionType
 import com.example.data.UserProfile
+import com.example.ui.components.ConfettiBurstOverlay
+import com.example.ui.components.CountUpText
 import com.example.ui.components.QuestAvatar
+import com.example.ui.components.RadiantBurstAura
+import com.example.ui.components.StaggeredEntrance
+import com.example.ui.components.VictoryPopIn
 import kotlinx.coroutines.delay
 import java.util.Locale
 
@@ -238,7 +243,8 @@ private fun BattleVsHeader(
                     outfitId = myProfile.equippedOutfit,
                     accessoryId = myProfile.equippedAccessory,
                     backgroundId = myProfile.equippedBackground,
-                    size = 44.dp
+                    size = 44.dp,
+                    gender = myProfile.avatarGender
                 )
                 Column {
                     Text(
@@ -304,7 +310,8 @@ private fun BattleVsHeader(
                     outfitId = battle.rivalOutfit(myUid),
                     accessoryId = battle.rivalAccessory(myUid),
                     backgroundId = battle.rivalBackground(myUid),
-                    size = 44.dp
+                    size = 44.dp,
+                    gender = battle.rivalGender(myUid)
                 )
             }
         }
@@ -710,53 +717,87 @@ private fun BattleResultView(
         else -> MaterialTheme.colorScheme.onErrorContainer
     }
 
-    Column(
-        modifier = Modifier
-            .widthIn(max = 580.dp)
-            .verticalScroll(rememberScrollState())
-            .padding(20.dp),
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(16.dp)
-    ) {
-        Card(
-            colors = CardDefaults.cardColors(containerColor = bannerColor),
-            shape = RoundedCornerShape(26.dp),
-            modifier = Modifier.fillMaxWidth()
+    Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
+        if (didWin) {
+            ConfettiBurstOverlay(
+                triggerKey = "battle_win_${battle.id}",
+                particleCount = 80,
+                originYFraction = 0.24f,
+                modifier = Modifier.fillMaxSize()
+            )
+        }
+
+        Column(
+            modifier = Modifier
+                .widthIn(max = 580.dp)
+                .verticalScroll(rememberScrollState())
+                .padding(20.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(16.dp)
         ) {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(22.dp),
-                horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
-                Icon(icon, contentDescription = null, tint = contentColor, modifier = Modifier.size(54.dp))
-                Text(headline, style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.ExtraBold, color = contentColor)
-                Surface(
-                    color = MaterialTheme.colorScheme.surface,
-                    shape = RoundedCornerShape(14.dp)
+            VictoryPopIn(triggerKey = "battle_banner_${battle.id}") {
+                Card(
+                    colors = CardDefaults.cardColors(containerColor = bannerColor),
+                    shape = RoundedCornerShape(26.dp),
+                    modifier = Modifier.fillMaxWidth()
                 ) {
-                    Text(
-                        text = xpLabel,
-                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
-                        style = MaterialTheme.typography.titleLarge,
-                        fontWeight = FontWeight.ExtraBold,
-                        color = when {
-                            isDraw -> MaterialTheme.colorScheme.secondary
-                            didWin -> MaterialTheme.colorScheme.primary
-                            else -> MaterialTheme.colorScheme.error
+                    Box(
+                        modifier = Modifier.fillMaxWidth(),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        if (didWin) {
+                            RadiantBurstAura(
+                                color = MaterialTheme.colorScheme.primary,
+                                active = true,
+                                modifier = Modifier.size(220.dp)
+                            )
                         }
-                    )
-                }
-                if (battle.docTitle.isNotBlank()) {
-                    Text(
-                        text = battle.docTitle,
-                        style = MaterialTheme.typography.labelMedium,
-                        color = contentColor.copy(alpha = 0.8f)
-                    )
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(22.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            VictoryPopIn(triggerKey = "battle_icon_${battle.id}", delayMs = 80) {
+                                Icon(icon, contentDescription = null, tint = contentColor, modifier = Modifier.size(56.dp))
+                            }
+                            Text(headline, style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.ExtraBold, color = contentColor)
+                            Surface(
+                                color = MaterialTheme.colorScheme.surface,
+                                shape = RoundedCornerShape(14.dp)
+                            ) {
+                                if (isDraw) {
+                                    Text(
+                                        text = xpLabel,
+                                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+                                        style = MaterialTheme.typography.titleLarge,
+                                        fontWeight = FontWeight.ExtraBold,
+                                        color = MaterialTheme.colorScheme.secondary
+                                    )
+                                } else {
+                                    CountUpText(
+                                        target = battle.xpStake,
+                                        prefix = if (didWin) "+" else "-",
+                                        suffix = " XP",
+                                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+                                        style = MaterialTheme.typography.titleLarge,
+                                        fontWeight = FontWeight.ExtraBold,
+                                        color = if (didWin) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error
+                                    )
+                                }
+                            }
+                            if (battle.docTitle.isNotBlank()) {
+                                Text(
+                                    text = battle.docTitle,
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = contentColor.copy(alpha = 0.8f)
+                                )
+                            }
+                        }
+                    }
                 }
             }
-        }
 
         Row(
             modifier = Modifier.fillMaxWidth(),
@@ -771,6 +812,7 @@ private fun BattleResultView(
                 accessory = myProfile.equippedAccessory,
                 background = myProfile.equippedBackground,
                 highlighted = didWin,
+                gender = myProfile.avatarGender,
                 modifier = Modifier.weight(1f)
             )
             ScoreSummaryCard(
@@ -782,6 +824,7 @@ private fun BattleResultView(
                 accessory = battle.rivalAccessory(myUid),
                 background = battle.rivalBackground(myUid),
                 highlighted = !didWin && !isDraw,
+                gender = battle.rivalGender(myUid),
                 modifier = Modifier.weight(1f)
             )
         }
@@ -816,14 +859,17 @@ private fun BattleResultView(
             }
         }
 
-        Button(
-            onClick = onClose,
-            modifier = Modifier
-                .fillMaxWidth()
-                .heightIn(min = 52.dp)
-                .testTag("battle_done_button")
-        ) {
-            Text("Back to King's Classes")
+        StaggeredEntrance(index = 2, offsetYPx = 22f) {
+            Button(
+                onClick = onClose,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 52.dp)
+                    .testTag("battle_done_button")
+            ) {
+                Text("Back to King's Classes")
+            }
+        }
         }
     }
 }
@@ -894,7 +940,8 @@ private fun ScoreSummaryCard(
     accessory: String,
     background: String,
     highlighted: Boolean,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    gender: String = "BOY"
 ) {
     Card(
         modifier = modifier,
@@ -913,7 +960,8 @@ private fun ScoreSummaryCard(
                 outfitId = outfit,
                 accessoryId = accessory,
                 backgroundId = background,
-                size = 54.dp
+                size = 54.dp,
+                gender = gender
             )
             Text(label, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
             Text("$points pts", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.ExtraBold, color = MaterialTheme.colorScheme.primary)

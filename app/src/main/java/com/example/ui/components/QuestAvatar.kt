@@ -53,6 +53,7 @@ fun QuestAvatar(
     outfitId: String = "outfit_emerald",
     accessoryId: String = "acc_none",
     backgroundId: String = "bg_twilight",
+    gender: String = "BOY",
     size: Dp = 64.dp,
     borderColor: Color = MaterialTheme.colorScheme.primary,
     borderWidth: Dp = 2.dp,
@@ -62,6 +63,7 @@ fun QuestAvatar(
     val hair = GameCatalog.cosmeticById(hairId)
     val outfit = GameCatalog.cosmeticById(outfitId)
     val bg = GameCatalog.cosmeticById(backgroundId)
+    val isGirl = gender.equals("GIRL", ignoreCase = true)
 
     Box(
         modifier = modifier
@@ -86,8 +88,17 @@ fun QuestAvatar(
             drawCircle(Color.White.copy(alpha = 0.18f), radius = w * 0.018f, center = Offset(w * 0.79f, h * 0.19f))
             drawCircle(Color.White.copy(alpha = 0.15f), radius = w * 0.022f, center = Offset(w * 0.82f, h * 0.56f))
 
-            // 2. Back hair layer for long styles
-            if (hairId in setOf("hair_scholar", "hair_sage", "hair_astral", "hair_royal_gold", "hair_obsidian", "hair_phoenix", "hair_void_star")) {
+            // 2. Back hair layer (all GIRL styles get flowing hair; long BOY styles keep existing back layer)
+            if (isGirl) {
+                val longBack = Path().apply {
+                    moveTo(cx - w * 0.23f, h * 0.34f)
+                    quadraticTo(cx - w * 0.30f, h * 0.62f, cx - w * 0.26f, h * 0.80f)
+                    quadraticTo(cx, h * 0.86f, cx + w * 0.26f, h * 0.80f)
+                    quadraticTo(cx + w * 0.30f, h * 0.62f, cx + w * 0.23f, h * 0.34f)
+                    close()
+                }
+                drawPath(longBack, Color(hair.primaryHex))
+            } else if (hairId in setOf("hair_scholar", "hair_sage", "hair_astral", "hair_royal_gold", "hair_obsidian", "hair_phoenix", "hair_void_star")) {
                 drawRoundRect(
                     color = Color(hair.primaryHex),
                     topLeft = Offset(cx - w * 0.24f, h * 0.26f),
@@ -97,9 +108,10 @@ fun QuestAvatar(
             }
 
             // 3. Outfit / Cloak shoulders
+            val shoulderInset = if (isGirl) 0.13f else 0.10f
             val cloakPath = Path().apply {
-                moveTo(w * 0.10f, h)
-                quadraticTo(cx, h * 0.56f, w * 0.90f, h)
+                moveTo(w * shoulderInset, h)
+                quadraticTo(cx, h * 0.56f, w * (1f - shoulderInset), h)
                 close()
             }
             drawPath(cloakPath, Color(outfit.primaryHex))
@@ -145,14 +157,27 @@ fun QuestAvatar(
             // Ears
             drawCircle(Color(skin.primaryHex), radius = w * 0.052f, center = Offset(cx - w * 0.195f, h * 0.47f))
             drawCircle(Color(skin.primaryHex), radius = w * 0.052f, center = Offset(cx + w * 0.195f, h * 0.47f))
+            if (isGirl) {
+                // Delicate pearl/gold stud earrings
+                drawCircle(Color(0xFFFDE68A), radius = w * 0.017f, center = Offset(cx - w * 0.205f, h * 0.505f))
+                drawCircle(Color(0xFFFDE68A), radius = w * 0.017f, center = Offset(cx + w * 0.205f, h * 0.505f))
+            }
             // Head
             drawCircle(Color(skin.primaryHex), radius = w * 0.20f, center = Offset(cx, h * 0.46f))
             // Cheeks
-            drawCircle(Color(0xFFFF6B8A).copy(alpha = 0.24f), radius = w * 0.04f, center = Offset(cx - w * 0.11f, h * 0.52f))
-            drawCircle(Color(0xFFFF6B8A).copy(alpha = 0.24f), radius = w * 0.04f, center = Offset(cx + w * 0.11f, h * 0.52f))
+            val blushAlpha = if (isGirl) 0.36f else 0.24f
+            drawCircle(Color(0xFFFF6B8A).copy(alpha = blushAlpha), radius = w * 0.042f, center = Offset(cx - w * 0.11f, h * 0.52f))
+            drawCircle(Color(0xFFFF6B8A).copy(alpha = blushAlpha), radius = w * 0.042f, center = Offset(cx + w * 0.11f, h * 0.52f))
 
-            // 6. Eyes & Smile
+            // 6. Eyes, Eyelashes (girl) & Smile
             val eyeColor = Color(0xFF1A1D2B)
+            if (isGirl) {
+                val lashW = w * 0.014f
+                drawLine(eyeColor, Offset(cx - w * 0.095f, h * 0.440f), Offset(cx - w * 0.118f, h * 0.426f), strokeWidth = lashW, cap = StrokeCap.Round)
+                drawLine(eyeColor, Offset(cx - w * 0.082f, h * 0.432f), Offset(cx - w * 0.098f, h * 0.417f), strokeWidth = lashW, cap = StrokeCap.Round)
+                drawLine(eyeColor, Offset(cx + w * 0.095f, h * 0.440f), Offset(cx + w * 0.118f, h * 0.426f), strokeWidth = lashW, cap = StrokeCap.Round)
+                drawLine(eyeColor, Offset(cx + w * 0.082f, h * 0.432f), Offset(cx + w * 0.098f, h * 0.417f), strokeWidth = lashW, cap = StrokeCap.Round)
+            }
             drawCircle(eyeColor, radius = w * 0.025f, center = Offset(cx - w * 0.075f, h * 0.455f))
             drawCircle(eyeColor, radius = w * 0.025f, center = Offset(cx + w * 0.075f, h * 0.455f))
             drawCircle(Color.White, radius = w * 0.009f, center = Offset(cx - w * 0.068f, h * 0.448f))
@@ -161,18 +186,64 @@ fun QuestAvatar(
                 moveTo(cx - w * 0.06f, h * 0.54f)
                 quadraticTo(cx, h * 0.59f, cx + w * 0.06f, h * 0.54f)
             }
-            drawPath(smile, Color(0xFF6B3A2E), style = Stroke(width = w * 0.022f, cap = StrokeCap.Round))
+            drawPath(smile, if (isGirl) Color(0xFFB44C62) else Color(0xFF6B3A2E), style = Stroke(width = w * 0.022f, cap = StrokeCap.Round))
 
-            // 7. Hair crown & bangs
-            val hairTop = Path().apply {
-                moveTo(cx - w * 0.21f, h * 0.44f)
-                quadraticTo(cx - w * 0.23f, h * 0.22f, cx, h * 0.22f)
-                quadraticTo(cx + w * 0.23f, h * 0.22f, cx + w * 0.21f, h * 0.44f)
-                quadraticTo(cx + w * 0.10f, h * 0.34f, cx, h * 0.36f)
-                quadraticTo(cx - w * 0.11f, h * 0.34f, cx - w * 0.21f, h * 0.44f)
-                close()
+            // 7. Hair crown, side locks (girl) & bangs
+            val hairTop = if (isGirl) {
+                Path().apply {
+                    moveTo(cx - w * 0.22f, h * 0.48f)
+                    quadraticTo(cx - w * 0.24f, h * 0.21f, cx, h * 0.21f)
+                    quadraticTo(cx + w * 0.24f, h * 0.21f, cx + w * 0.22f, h * 0.48f)
+                    quadraticTo(cx + w * 0.14f, h * 0.34f, cx + w * 0.02f, h * 0.35f)
+                    quadraticTo(cx - w * 0.10f, h * 0.32f, cx - w * 0.22f, h * 0.48f)
+                    close()
+                }
+            } else {
+                Path().apply {
+                    moveTo(cx - w * 0.21f, h * 0.44f)
+                    quadraticTo(cx - w * 0.23f, h * 0.22f, cx, h * 0.22f)
+                    quadraticTo(cx + w * 0.23f, h * 0.22f, cx + w * 0.21f, h * 0.44f)
+                    quadraticTo(cx + w * 0.10f, h * 0.34f, cx, h * 0.36f)
+                    quadraticTo(cx - w * 0.11f, h * 0.34f, cx - w * 0.21f, h * 0.44f)
+                    close()
+                }
             }
             drawPath(hairTop, Color(hair.primaryHex))
+            // Soft side framing strands for girl avatar
+            if (isGirl) {
+                drawRoundRect(
+                    color = Color(hair.primaryHex),
+                    topLeft = Offset(cx - w * 0.235f, h * 0.42f),
+                    size = Size(w * 0.068f, h * 0.26f),
+                    cornerRadius = CornerRadius(w * 0.03f, w * 0.03f)
+                )
+                drawRoundRect(
+                    color = Color(hair.primaryHex),
+                    topLeft = Offset(cx + w * 0.167f, h * 0.42f),
+                    size = Size(w * 0.068f, h * 0.26f),
+                    cornerRadius = CornerRadius(w * 0.03f, w * 0.03f)
+                )
+                // Small bow accent when no bulky hat/crown covers the side
+                if (accessoryId in setOf("acc_none", "acc_glasses", "acc_scarf")) {
+                    val bowColor = Color(outfit.accentHex)
+                    val bowCenter = Offset(cx - w * 0.15f, h * 0.29f)
+                    val leftLoop = Path().apply {
+                        moveTo(bowCenter.x, bowCenter.y)
+                        lineTo(bowCenter.x - w * 0.065f, bowCenter.y - w * 0.035f)
+                        lineTo(bowCenter.x - w * 0.060f, bowCenter.y + w * 0.032f)
+                        close()
+                    }
+                    val rightLoop = Path().apply {
+                        moveTo(bowCenter.x, bowCenter.y)
+                        lineTo(bowCenter.x + w * 0.060f, bowCenter.y - w * 0.032f)
+                        lineTo(bowCenter.x + w * 0.055f, bowCenter.y + w * 0.035f)
+                        close()
+                    }
+                    drawPath(leftLoop, bowColor)
+                    drawPath(rightLoop, bowColor)
+                    drawCircle(Color.White.copy(alpha = 0.85f), radius = w * 0.015f, center = bowCenter)
+                }
+            }
             // Highlight arc
             drawArc(
                 color = Color(hair.accentHex).copy(alpha = 0.55f),

@@ -81,6 +81,7 @@ import com.example.ui.components.QuestAvatar
 private data class BattleTarget(
     val uid: String,
     val name: String,
+    val gender: String = "BOY",
     val outfit: String,
     val accessory: String,
     val background: String
@@ -93,7 +94,7 @@ fun LeaderboardOverlay(
     onSendFriendRequest: (LeaderboardEntry) -> Unit,
     onAcceptFriendRequest: (Friendship) -> Unit,
     onRemoveFriendship: (Friendship) -> Unit,
-    onChallengeFriend: (uid: String, name: String, outfit: String, accessory: String, background: String, docId: String) -> Unit,
+    onChallengeFriend: (uid: String, name: String, gender: String, outfit: String, accessory: String, background: String, docId: String) -> Unit,
     onOpenBattle: (FriendBattle) -> Unit,
     onDeclineBattle: (FriendBattle) -> Unit,
     onClaimWinnerCrate: () -> Unit,
@@ -146,7 +147,7 @@ fun LeaderboardOverlay(
                                 .clickable {
                                     battleTarget = null
                                     onChallengeFriend(
-                                        target.uid, target.name, target.outfit, target.accessory, target.background, ""
+                                        target.uid, target.name, target.gender, target.outfit, target.accessory, target.background, ""
                                     )
                                 }
                         ) {
@@ -166,7 +167,7 @@ fun LeaderboardOverlay(
                                     .clickable {
                                         battleTarget = null
                                         onChallengeFriend(
-                                            target.uid, target.name, target.outfit, target.accessory, target.background, doc.id
+                                            target.uid, target.name, target.gender, target.outfit, target.accessory, target.background, doc.id
                                         )
                                     }
                             ) {
@@ -291,6 +292,7 @@ fun LeaderboardOverlay(
                         battleTarget = BattleTarget(
                             uid = entry.userId.ifBlank { entry.id },
                             name = entry.displayName,
+                            gender = entry.avatarGender,
                             outfit = entry.equippedOutfit,
                             accessory = entry.equippedAccessory,
                             background = entry.equippedBackground
@@ -306,6 +308,7 @@ fun LeaderboardOverlay(
                         battleTarget = BattleTarget(
                             uid = friendship.otherUserId(myUid),
                             name = friendship.otherName(myUid),
+                            gender = friendship.otherGender(myUid),
                             outfit = friendship.otherOutfit(myUid),
                             accessory = friendship.otherAccessory(myUid),
                             background = friendship.otherBackground(myUid)
@@ -484,7 +487,8 @@ private fun RankingsTabContent(
                             outfitId = entry.equippedOutfit,
                             accessoryId = entry.equippedAccessory,
                             backgroundId = entry.equippedBackground,
-                            size = 42.dp
+                            size = 42.dp,
+                            gender = entry.avatarGender
                         )
                         Column(modifier = Modifier.weight(1f)) {
                             Text(
@@ -629,7 +633,8 @@ private fun FriendsTabContent(
                             outfitId = req.requesterOutfit,
                             accessoryId = req.requesterAccessory,
                             backgroundId = req.requesterBackground,
-                            size = 42.dp
+                            size = 42.dp,
+                            gender = req.requesterGender
                         )
                         Column(modifier = Modifier.weight(1f)) {
                             Text(req.requesterName, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
@@ -674,7 +679,8 @@ private fun FriendsTabContent(
                             outfitId = friend.otherOutfit(myUid),
                             accessoryId = friend.otherAccessory(myUid),
                             backgroundId = friend.otherBackground(myUid),
-                            size = 44.dp
+                            size = 44.dp,
+                            gender = friend.otherGender(myUid)
                         )
                         Column(modifier = Modifier.weight(1f)) {
                             Text(friend.otherName(myUid), style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -721,7 +727,8 @@ private fun FriendsTabContent(
                             outfitId = req.recipientOutfit,
                             accessoryId = req.recipientAccessory,
                             backgroundId = req.recipientBackground,
-                            size = 38.dp
+                            size = 38.dp,
+                            gender = req.recipientGender
                         )
                         Column(modifier = Modifier.weight(1f)) {
                             Text(req.recipientName, style = MaterialTheme.typography.titleSmall)
@@ -809,7 +816,8 @@ private fun BattlesTabContent(
                         outfitId = battle.rivalOutfit(myUid),
                         accessoryId = battle.rivalAccessory(myUid),
                         backgroundId = battle.rivalBackground(myUid),
-                        size = 44.dp
+                        size = 44.dp,
+                        gender = battle.rivalGender(myUid)
                     )
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
