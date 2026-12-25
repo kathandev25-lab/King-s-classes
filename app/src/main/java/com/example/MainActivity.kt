@@ -99,6 +99,7 @@ import com.example.ui.screens.QuizResultScreen
 import com.example.ui.screens.SkillTreeScreen
 import com.example.ui.screens.StatsOverlay
 import com.example.ui.screens.TopicPickerOverlay
+import com.example.ui.screens.WinnerCrateOverlay
 import com.example.ui.theme.QuestLearnTheme
 import com.google.firebase.Firebase
 import com.google.firebase.auth.FirebaseAuth
@@ -237,6 +238,16 @@ private fun QuestLearnAuthenticatedApp(viewModel: QuestViewModel) {
                     )
                 }
 
+                QuestOverlay.LeaderboardCrate -> {
+                    WinnerCrateOverlay(
+                        tier = state.eligibleWinnerCrateTier,
+                        reward = state.winnerCrateReward,
+                        isOpening = state.isOpeningWinnerCrate,
+                        onOpen = viewModel::openLeaderboardWinnerCrate,
+                        onClose = viewModel::closeOverlay
+                    )
+                }
+
                 QuestOverlay.Tutor -> {
                     AiTutorOverlay(
                         state = state,
@@ -272,6 +283,7 @@ private fun QuestLearnAuthenticatedApp(viewModel: QuestViewModel) {
                         onChallengeFriend = viewModel::challengeFriendToBattle,
                         onOpenBattle = viewModel::acceptAndOpenBattle,
                         onDeclineBattle = viewModel::declineBattle,
+                        onClaimWinnerCrate = viewModel::openWinnerCrateOverlay,
                         onClose = viewModel::closeOverlay
                     )
                 }

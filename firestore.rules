@@ -41,6 +41,7 @@ service cloud.firestore {
         data.get('savedNormalHearts', 0) is int && data.get('savedNormalHearts', 0) >= 0 && data.get('savedNormalHearts', 0) <= 5 &&
         data.get('savedNormalCoins', 0) is int && data.get('savedNormalCoins', 0) >= 0 && data.get('savedNormalCoins', 0) <= 10000000 &&
         data.get('masterHeartsDateKey', '') is string && data.get('masterHeartsDateKey', '').size() <= 20 &&
+        data.get('lastLeaderboardRewardWeek', '') is string && data.get('lastLeaderboardRewardWeek', '').size() <= 20 &&
         data.get('dailyQuestDate', '') is string && data.get('dailyQuestDate', '').size() <= 20 &&
         data.get('dailyQuestDone', false) is bool &&
         data.get('dailyChestClaimedDate', '') is string && data.get('dailyChestClaimedDate', '').size() <= 20 &&
@@ -245,6 +246,7 @@ service cloud.firestore {
           'difficultyPref', 'darkModePref', 'profilePublic', 'aiCallsToday', 'aiCallsDateKey',
           'extraCallPurchasedDateKey', 'isMasterMode',
           'savedNormalHearts', 'savedNormalCoins', 'masterHeartsDateKey',
+          'lastLeaderboardRewardWeek',
           'totalQuizzesCompleted',
           'totalQuestionsAnswered', 'totalCorrectAnswers', 'totalLearningSeconds',
           'bossesDefeated', 'unlockedAchievements', 'equippedSkin', 'equippedHair',
@@ -265,6 +267,7 @@ service cloud.firestore {
           'difficultyPref', 'darkModePref', 'profilePublic', 'aiCallsToday', 'aiCallsDateKey',
           'extraCallPurchasedDateKey', 'isMasterMode',
           'savedNormalHearts', 'savedNormalCoins', 'masterHeartsDateKey',
+          'lastLeaderboardRewardWeek',
           'totalQuizzesCompleted',
           'totalQuestionsAnswered', 'totalCorrectAnswers', 'totalLearningSeconds',
           'bossesDefeated', 'unlockedAchievements', 'equippedSkin', 'equippedHair',

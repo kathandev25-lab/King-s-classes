@@ -22,6 +22,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.Bolt
+import androidx.compose.material.icons.rounded.CardGiftcard
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.EmojiEvents
@@ -71,6 +72,7 @@ import androidx.compose.ui.unit.dp
 import com.example.core.HapticFeedbackHelper
 import com.example.data.FriendBattle
 import com.example.data.Friendship
+import com.example.data.GameCatalog
 import com.example.data.LeaderboardEntry
 import com.example.ui.QuestOverlay
 import com.example.ui.QuestUiState
@@ -94,6 +96,7 @@ fun LeaderboardOverlay(
     onChallengeFriend: (uid: String, name: String, outfit: String, accessory: String, background: String, docId: String) -> Unit,
     onOpenBattle: (FriendBattle) -> Unit,
     onDeclineBattle: (FriendBattle) -> Unit,
+    onClaimWinnerCrate: () -> Unit,
     onClose: () -> Unit
 ) {
     BackHandler(onBack = onClose)
@@ -283,6 +286,7 @@ fun LeaderboardOverlay(
                     friendshipByOtherUid = friendshipByOtherUid,
                     onSendFriendRequest = onSendFriendRequest,
                     onAcceptFriendRequest = onAcceptFriendRequest,
+                    onClaimWinnerCrate = onClaimWinnerCrate,
                     onBattleClick = { entry ->
                         battleTarget = BattleTarget(
                             uid = entry.userId.ifBlank { entry.id },
@@ -325,9 +329,14 @@ private fun RankingsTabContent(
     friendshipByOtherUid: Map<String, Friendship>,
     onSendFriendRequest: (LeaderboardEntry) -> Unit,
     onAcceptFriendRequest: (Friendship) -> Unit,
+    onClaimWinnerCrate: () -> Unit,
     onBattleClick: (LeaderboardEntry) -> Unit
 ) {
     val myUid = state.myUid
+    val eligibleTier = state.eligibleWinnerCrateTier
+    val myRank = state.myLeaderboardRank
+    val alreadyClaimedThisWeek = myRank in 1..3 && state.profile.lastLeaderboardRewardWeek == state.currentWeekKey
+
     if (state.leaderboard.isEmpty()) {
         Column(
             modifier = Modifier
@@ -345,7 +354,7 @@ private fun RankingsTabContent(
             Spacer(Modifier.height(10.dp))
             Text("Be the first scholar on the board!", style = MaterialTheme.typography.titleLarge)
             Text(
-                "Enable \"Public Weekly Leaderboard\" in Profile Settings to share your XP rank and make friends.",
+                "Top 3 win XP, coins, and a Winner Crate every week! Enable \"Public Weekly Leaderboard\" in Profile Settings to join.",
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 textAlign = TextAlign.Center
@@ -357,6 +366,96 @@ private fun RankingsTabContent(
             contentPadding = PaddingValues(16.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
+            item {
+                Card(
+                    colors = CardDefaults.cardColors(
+                        containerColor = if (eligibleTier != null) MaterialTheme.colorScheme.tertiaryContainer
+                        else MaterialTheme.colorScheme.surfaceContainerHigh
+                    ),
+                    shape = RoundedCornerShape(20.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(14.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Icon(
+                                Icons.Rounded.CardGiftcard,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.tertiary
+                            )
+                            Text(
+                                text = "Weekly Top-3 Rewards & Winner Crates",
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            GameCatalog.LEADERBOARD_REWARD_TIERS.forEach { tier ->
+                                Surface(
+                                    color = MaterialTheme.colorScheme.surface,
+                                    shape = RoundedCornerShape(12.dp),
+                                    modifier = Modifier.weight(1f)
+                                ) {
+                                    Column(
+                                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 8.dp),
+                                        horizontalAlignment = Alignment.CenterHorizontally,
+                                        verticalArrangement = Arrangement.spacedBy(2.dp)
+                                    ) {
+                                        Text(
+                                            text = "#${tier.rank} ${tier.title}",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            fontWeight = FontWeight.Bold,
+                                            maxLines = 1
+                                        )
+                                        Text(
+                                            text = "+${tier.bonusXp} XP · +${tier.bonusCoins}c",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.primary,
+                                            maxLines = 1
+                                        )
+                                        Text(
+                                            text = "${tier.crateRarity.label} Crate",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            maxLines = 1
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                        if (eligibleTier != null) {
+                            Button(
+                                onClick = onClaimWinnerCrate,
+                                shape = RoundedCornerShape(14.dp),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .heightIn(min = 48.dp)
+                                    .testTag("claim_winner_crate_button")
+                            ) {
+                                Icon(Icons.Rounded.CardGiftcard, contentDescription = null, modifier = Modifier.size(18.dp))
+                                Spacer(Modifier.width(6.dp))
+                                Text("Claim #${eligibleTier.rank} ${eligibleTier.crateName}!")
+                            }
+                        } else if (alreadyClaimedThisWeek) {
+                            Text(
+                                text = "Winner Crate claimed for this week! Keep earning XP to defend your rank.",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.primary
+                            )
+                        }
+                    }
+                }
+            }
             items(state.leaderboard.mapIndexed { i, e -> i + 1 to e }, key = { it.second.userId.ifBlank { it.second.id } }) { (rank, entry) ->
                 val targetUid = entry.userId.ifBlank { entry.id }
                 val isMe = targetUid == myUid

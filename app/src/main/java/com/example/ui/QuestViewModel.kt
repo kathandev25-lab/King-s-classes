@@ -22,8 +22,10 @@ import com.example.data.FriendBattle
 import com.example.data.Friendship
 import com.example.data.GameCatalog
 import com.example.data.LeaderboardEntry
+import com.example.data.LeaderboardRewardTier
 import com.example.data.QuestAiRepository
 import com.example.data.QuestRepository
+import com.example.data.WinnerCrateReward
 import com.example.data.QuizMode
 import com.example.data.QuizResultSummary
 import com.example.data.QuizSessionRecord
@@ -51,6 +53,7 @@ sealed interface QuestOverlay {
     data class Quiz(val quiz: ActiveQuiz) : QuestOverlay
     data class Result(val summary: QuizResultSummary) : QuestOverlay
     data object DailyChest : QuestOverlay
+    data object LeaderboardCrate : QuestOverlay
     data object Tutor : QuestOverlay
     data object AvatarStudio : QuestOverlay
     data object Achievements : QuestOverlay
@@ -87,6 +90,8 @@ data class QuestUiState(
     val streamingTutorText: String = "",
     val isOpeningChest: Boolean = false,
     val chestReward: ChestReward? = null,
+    val isOpeningWinnerCrate: Boolean = false,
+    val winnerCrateReward: WinnerCrateReward? = null,
     val selectedTreeDocId: String = "",
     val bannerError: String? = null,
     val bannerMessage: String? = null,
@@ -166,6 +171,23 @@ data class QuestUiState(
 
     val socialBadgeCount: Int
         get() = incomingFriendRequests.size + incomingBattleChallenges.size
+
+    val currentWeekKey: String
+        get() = DateUtils.currentWeekKey()
+
+    val myLeaderboardRank: Int?
+        get() {
+            val idx = leaderboard.indexOfFirst { (it.userId.ifBlank { it.id }) == myUid }
+            return if (idx >= 0) idx + 1 else null
+        }
+
+    val eligibleWinnerCrateTier: LeaderboardRewardTier?
+        get() {
+            val rank = myLeaderboardRank ?: return null
+            if (rank !in 1..3) return null
+            if (profile.lastLeaderboardRewardWeek == currentWeekKey) return null
+            return GameCatalog.leaderboardRewardForRank(rank)
+        }
 }
 
 class QuestViewModel(
@@ -754,6 +776,48 @@ class QuestViewModel(
                     )
                 }
             }
+        }
+    }
+
+    fun openLeaderboardWinnerCrate() {
+        val state = _uiState.value
+        if (state.isOpeningWinnerCrate) return
+        val rank = state.myLeaderboardRank
+        if (rank == null || rank !in 1..3) {
+            _uiState.update {
+                it.copy(bannerError = "Reach Top 3 on the Weekly Leaderboard to claim a Winner Crate!")
+            }
+            return
+        }
+        viewModelScope.launch {
+            _uiState.update { it.copy(isOpeningWinnerCrate = true, bannerError = null) }
+            val res = repository.claimLeaderboardWinnerCrate(rank, state.profile)
+            res.onSuccess { reward ->
+                HapticFeedbackHelper.success(appContext)
+                _uiState.update {
+                    it.copy(
+                        isOpeningWinnerCrate = false,
+                        winnerCrateReward = reward,
+                        overlay = QuestOverlay.LeaderboardCrate
+                    )
+                }
+            }.onFailure { err ->
+                _uiState.update {
+                    it.copy(
+                        isOpeningWinnerCrate = false,
+                        bannerError = err.localizedMessage ?: "Could not open Winner Crate."
+                    )
+                }
+            }
+        }
+    }
+
+    fun openWinnerCrateOverlay() {
+        _uiState.update {
+            it.copy(
+                winnerCrateReward = null,
+                overlay = QuestOverlay.LeaderboardCrate
+            )
         }
     }
 

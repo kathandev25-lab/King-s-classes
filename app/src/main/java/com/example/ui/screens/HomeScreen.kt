@@ -468,11 +468,18 @@ fun HomeScreen(
                             Text("Weekly Leaderboard", style = MaterialTheme.typography.titleMedium)
                         }
                         Text(
-                            "View All",
+                            text = if (state.eligibleWinnerCrateTier != null) "Claim Crate!" else "View All",
                             style = MaterialTheme.typography.labelLarge,
-                            color = MaterialTheme.colorScheme.primary
+                            color = if (state.eligibleWinnerCrateTier != null) MaterialTheme.colorScheme.tertiary
+                            else MaterialTheme.colorScheme.primary
                         )
                     }
+
+                    Text(
+                        text = "Top 3 win bonus XP, coins & a Winner Crate every week!",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
 
                     if (topEntries.isEmpty()) {
                         Text(

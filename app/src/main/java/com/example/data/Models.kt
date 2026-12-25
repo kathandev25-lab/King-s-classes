@@ -122,6 +122,7 @@ data class UserProfile(
     val savedNormalHearts: Long = 5L,
     val savedNormalCoins: Long = 0L,
     val masterHeartsDateKey: String = "",
+    val lastLeaderboardRewardWeek: String = "",
     val totalQuizzesCompleted: Long = 0L,
     val totalQuestionsAnswered: Long = 0L,
     val totalCorrectAnswers: Long = 0L,
@@ -526,6 +527,27 @@ data class ChestReward(
     val convertedDuplicate: Boolean = false
 )
 
+data class LeaderboardRewardTier(
+    val rank: Int,
+    val title: String,
+    val bonusXp: Long,
+    val bonusCoins: Long,
+    val crateRarity: RewardRarity,
+    val crateName: String,
+    val duplicateBonusCoins: Long
+)
+
+data class WinnerCrateReward(
+    val rank: Int,
+    val tierTitle: String,
+    val crateName: String,
+    val rarity: RewardRarity,
+    val bonusXp: Long,
+    val coins: Long,
+    val cosmetic: AvatarCosmetic?,
+    val convertedDuplicate: Boolean = false
+)
+
 data class DocumentAnalysisResult(
     val summary: String,
     val chapters: List<String>,
@@ -633,6 +655,15 @@ object GameCatalog {
         StreakMilestone(365L, "Legendary Streak", 1500L)
     )
 
+    val LEADERBOARD_REWARD_TIERS = listOf(
+        LeaderboardRewardTier(1, "Champion", 500L, 500L, RewardRarity.LEGENDARY, "Legendary Winner Crate", 250L),
+        LeaderboardRewardTier(2, "Runner-Up", 300L, 300L, RewardRarity.EPIC, "Epic Winner Crate", 150L),
+        LeaderboardRewardTier(3, "Third Place", 150L, 150L, RewardRarity.RARE, "Rare Winner Crate", 100L)
+    )
+
+    fun leaderboardRewardForRank(rank: Int): LeaderboardRewardTier? =
+        LEADERBOARD_REWARD_TIERS.firstOrNull { it.rank == rank }
+
     fun levelTitle(level: Long): String = when {
         level <= 1L -> "Beginner"
         level in 2L..4L -> "Curious Learner"
@@ -709,6 +740,8 @@ object GameCatalog {
         AvatarCosmetic("hair_astral", CosmeticSlot.HAIR, "Astral Teal", RewardRarity.EPIC, 140L, "Chest or 140 coins", 0xFF0D9488, 0xFF5EEAD4),
         AvatarCosmetic("hair_royal_gold", CosmeticSlot.HAIR, "Solar Crown Locks", RewardRarity.LEGENDARY, 600L, "600 coins", 0xFFF59E0B, 0xFFFEF08A),
         AvatarCosmetic("hair_obsidian", CosmeticSlot.HAIR, "Midnight Sovereign", RewardRarity.LEGENDARY, 950L, "950 coins", 0xFF0F172A, 0xFF8B5CF6),
+        AvatarCosmetic("hair_phoenix", CosmeticSlot.HAIR, "Phoenix Crest", RewardRarity.LEGENDARY, 1500L, "1,500 coins", 0xFFDC2626, 0xFFFBBF24),
+        AvatarCosmetic("hair_void_star", CosmeticSlot.HAIR, "Nebula Crown Locks", RewardRarity.LEGENDARY, 2100L, "2,100 coins", 0xFF312E81, 0xFFC084FC),
         // Outfits
         AvatarCosmetic("outfit_emerald", CosmeticSlot.OUTFIT, "Ranger Cloak", RewardRarity.COMMON, 0L, "Starter", 0xFF0E9F6E, 0xFFF59E0B),
         AvatarCosmetic("outfit_indigo", CosmeticSlot.OUTFIT, "Academy Tunic", RewardRarity.COMMON, 0L, "Starter", 0xFF3949AB, 0xFF81D4FA),
@@ -717,7 +750,9 @@ object GameCatalog {
         AvatarCosmetic("outfit_starlight", CosmeticSlot.OUTFIT, "Starlight Regalia", RewardRarity.LEGENDARY, 320L, "Chest or 320 coins", 0xFF0F172A, 0xFF34D399),
         AvatarCosmetic("outfit_emperor", CosmeticSlot.OUTFIT, "Emperor Silk", RewardRarity.LEGENDARY, 750L, "750 coins", 0xFF7F1D1D, 0xFFFBBF24),
         AvatarCosmetic("outfit_celestial", CosmeticSlot.OUTFIT, "Celestial Armor", RewardRarity.LEGENDARY, 1200L, "1,200 coins", 0xFF1E3A8A, 0xFF38BDF8),
+        AvatarCosmetic("outfit_dragon_scale", CosmeticSlot.OUTFIT, "Dragonscale Mantle", RewardRarity.LEGENDARY, 1800L, "1,800 coins", 0xFF450A0A, 0xFFF59E0B),
         AvatarCosmetic("outfit_sovereign", CosmeticSlot.OUTFIT, "King's Imperial Robe", RewardRarity.LEGENDARY, 2000L, "2,000 coins", 0xFF18181B, 0xFFF59E0B),
+        AvatarCosmetic("outfit_phoenix_regalia", CosmeticSlot.OUTFIT, "Solar Phoenix Coat", RewardRarity.LEGENDARY, 2400L, "2,400 coins", 0xFFEA580C, 0xFFFEF08A),
         // Accessories
         AvatarCosmetic("acc_none", CosmeticSlot.ACCESSORY, "None", RewardRarity.COMMON, 0L, "Starter", 0xFF64748B),
         AvatarCosmetic("acc_glasses", CosmeticSlot.ACCESSORY, "Scholar Specs", RewardRarity.COMMON, 0L, "Starter", 0xFFF59E0B),
@@ -727,7 +762,9 @@ object GameCatalog {
         AvatarCosmetic("acc_crown", CosmeticSlot.ACCESSORY, "Legend Crown", RewardRarity.LEGENDARY, 350L, "Boss or 350 coins", 0xFFFBBF24, 0xFF10B981),
         AvatarCosmetic("acc_halo", CosmeticSlot.ACCESSORY, "Radiant Halo", RewardRarity.EPIC, 500L, "500 coins", 0xFFFDE047, 0xFFF59E0B),
         AvatarCosmetic("acc_diamond_crown", CosmeticSlot.ACCESSORY, "Imperial Diamond Crown", RewardRarity.LEGENDARY, 1100L, "1,100 coins", 0xFF38BDF8, 0xFFE0F2FE),
+        AvatarCosmetic("acc_wings_aureole", CosmeticSlot.ACCESSORY, "Seraphic Wings Halo", RewardRarity.LEGENDARY, 1900L, "1,900 coins", 0xFFFDE047, 0xFFF59E0B),
         AvatarCosmetic("acc_kings_diadem", CosmeticSlot.ACCESSORY, "Kathan's Royal Diadem", RewardRarity.LEGENDARY, 2500L, "2,500 coins", 0xFFF59E0B, 0xFFEF4444),
+        AvatarCosmetic("acc_celestial_visor", CosmeticSlot.ACCESSORY, "Astral Starlight Crown", RewardRarity.LEGENDARY, 2800L, "2,800 coins", 0xFFE0F2FE, 0xFF38BDF8),
         // Backgrounds
         AvatarCosmetic("bg_twilight", CosmeticSlot.BACKGROUND, "Twilight Spire", RewardRarity.COMMON, 0L, "Starter", 0xFF1E2547, 0xFF0F766E),
         AvatarCosmetic("bg_meadow", CosmeticSlot.BACKGROUND, "Jade Meadow", RewardRarity.COMMON, 0L, "Starter", 0xFF065F46, 0xFF34D399),
@@ -736,7 +773,9 @@ object GameCatalog {
         AvatarCosmetic("bg_cosmic", CosmeticSlot.BACKGROUND, "Nebula Atlas", RewardRarity.LEGENDARY, 280L, "Chest or 280 coins", 0xFF1E1B4B, 0xFFA855F7),
         AvatarCosmetic("bg_golden_hall", CosmeticSlot.BACKGROUND, "Golden Throne Hall", RewardRarity.EPIC, 650L, "650 coins", 0xFF78350F, 0xFFFBBF24),
         AvatarCosmetic("bg_eclipse", CosmeticSlot.BACKGROUND, "Royal Eclipse", RewardRarity.LEGENDARY, 1400L, "1,400 coins", 0xFF09090B, 0xFFDC2626),
-        AvatarCosmetic("bg_astral_palace", CosmeticSlot.BACKGROUND, "Astral Citadel", RewardRarity.LEGENDARY, 2200L, "2,200 coins", 0xFF0F172A, 0xFF38BDF8)
+        AvatarCosmetic("bg_crimson_cosmos", CosmeticSlot.BACKGROUND, "Supernova Citadel", RewardRarity.LEGENDARY, 1800L, "1,800 coins", 0xFF7F1D1D, 0xFFF59E0B),
+        AvatarCosmetic("bg_astral_palace", CosmeticSlot.BACKGROUND, "Astral Citadel", RewardRarity.LEGENDARY, 2200L, "2,200 coins", 0xFF0F172A, 0xFF38BDF8),
+        AvatarCosmetic("bg_olympus_dawn", CosmeticSlot.BACKGROUND, "Olympus Zenith", RewardRarity.LEGENDARY, 2600L, "2,600 coins", 0xFF1E3A8A, 0xFFFBBF24)
     )
 
     fun cosmeticById(id: String): AvatarCosmetic =
@@ -752,6 +791,15 @@ object DateUtils {
         val f = SimpleDateFormat("yyyy-MM-dd", Locale.US)
         f.timeZone = TimeZone.getTimeZone("America/Los_Angeles")
         return f.format(Date())
+    }
+
+    fun currentWeekKey(): String {
+        val cal = Calendar.getInstance(TimeZone.getTimeZone("America/Los_Angeles"))
+        cal.firstDayOfWeek = Calendar.MONDAY
+        cal.minimalDaysInFirstWeek = 4
+        val year = cal.weekYear
+        val week = cal.get(Calendar.WEEK_OF_YEAR)
+        return String.format(Locale.US, "%04d_W%02d", year, week)
     }
 
     fun dateKeyDaysAgo(daysAgo: Int): String {

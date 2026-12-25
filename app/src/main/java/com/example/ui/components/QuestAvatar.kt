@@ -87,7 +87,7 @@ fun QuestAvatar(
             drawCircle(Color.White.copy(alpha = 0.15f), radius = w * 0.022f, center = Offset(w * 0.82f, h * 0.56f))
 
             // 2. Back hair layer for long styles
-            if (hairId == "hair_scholar" || hairId == "hair_sage" || hairId == "hair_astral" || hairId == "hair_royal_gold" || hairId == "hair_obsidian") {
+            if (hairId in setOf("hair_scholar", "hair_sage", "hair_astral", "hair_royal_gold", "hair_obsidian", "hair_phoenix", "hair_void_star")) {
                 drawRoundRect(
                     color = Color(hair.primaryHex),
                     topLeft = Offset(cx - w * 0.24f, h * 0.26f),
@@ -291,6 +291,64 @@ fun QuestAvatar(
                     drawCircle(Color(0xFFFEF08A), radius = w * 0.018f, center = Offset(cx, h * 0.05f))
                     drawCircle(Color(0xFF38BDF8), radius = w * 0.018f, center = Offset(cx - w * 0.12f, h * 0.23f))
                     drawCircle(Color(0xFF38BDF8), radius = w * 0.018f, center = Offset(cx + w * 0.12f, h * 0.23f))
+                }
+                "acc_wings_aureole" -> {
+                    val leftWing = Path().apply {
+                        moveTo(cx - w * 0.20f, h * 0.15f)
+                        quadraticTo(cx - w * 0.36f, h * 0.05f, cx - w * 0.39f, h * 0.20f)
+                        quadraticTo(cx - w * 0.29f, h * 0.22f, cx - w * 0.20f, h * 0.19f)
+                        close()
+                    }
+                    val rightWing = Path().apply {
+                        moveTo(cx + w * 0.20f, h * 0.15f)
+                        quadraticTo(cx + w * 0.36f, h * 0.05f, cx + w * 0.39f, h * 0.20f)
+                        quadraticTo(cx + w * 0.29f, h * 0.22f, cx + w * 0.20f, h * 0.19f)
+                        close()
+                    }
+                    drawPath(leftWing, Color(0xFFFDE047))
+                    drawPath(rightWing, Color(0xFFFDE047))
+                    drawPath(leftWing, Color(0xFFF59E0B), style = Stroke(width = w * 0.014f))
+                    drawPath(rightWing, Color(0xFFF59E0B), style = Stroke(width = w * 0.014f))
+                    drawOval(
+                        color = Color(0xFFF59E0B),
+                        topLeft = Offset(cx - w * 0.22f, h * 0.06f),
+                        size = Size(w * 0.44f, h * 0.09f),
+                        style = Stroke(width = w * 0.030f)
+                    )
+                    drawOval(
+                        color = Color.White.copy(alpha = 0.85f),
+                        topLeft = Offset(cx - w * 0.20f, h * 0.07f),
+                        size = Size(w * 0.40f, h * 0.07f),
+                        style = Stroke(width = w * 0.012f)
+                    )
+                }
+                "acc_celestial_visor" -> {
+                    drawCircle(
+                        brush = Brush.radialGradient(
+                            colors = listOf(Color(0x9938BDF8), Color.Transparent),
+                            center = Offset(cx, h * 0.14f),
+                            radius = w * 0.30f
+                        ),
+                        radius = w * 0.30f,
+                        center = Offset(cx, h * 0.14f)
+                    )
+                    val starCrown = Path().apply {
+                        moveTo(cx - w * 0.21f, h * 0.28f)
+                        lineTo(cx - w * 0.26f, h * 0.12f)
+                        lineTo(cx - w * 0.12f, h * 0.20f)
+                        lineTo(cx - w * 0.07f, h * 0.06f)
+                        lineTo(cx, h * 0.16f)
+                        lineTo(cx + w * 0.07f, h * 0.06f)
+                        lineTo(cx + w * 0.12f, h * 0.20f)
+                        lineTo(cx + w * 0.26f, h * 0.12f)
+                        lineTo(cx + w * 0.21f, h * 0.28f)
+                        close()
+                    }
+                    drawPath(starCrown, Color(0xFFE0F2FE))
+                    drawPath(starCrown, Color(0xFF38BDF8), style = Stroke(width = w * 0.018f))
+                    drawCircle(Color(0xFF0EA5E9), radius = w * 0.026f, center = Offset(cx, h * 0.22f))
+                    drawCircle(Color.White, radius = w * 0.014f, center = Offset(cx - w * 0.07f, h * 0.06f))
+                    drawCircle(Color.White, radius = w * 0.014f, center = Offset(cx + w * 0.07f, h * 0.06f))
                 }
             }
         }

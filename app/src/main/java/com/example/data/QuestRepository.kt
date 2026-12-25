@@ -269,6 +269,7 @@ class QuestRepository(private val db: FirebaseFirestore) {
                     "savedNormalHearts" to GameCatalog.MAX_HEARTS,
                     "savedNormalCoins" to 60L,
                     "masterHeartsDateKey" to "",
+                    "lastLeaderboardRewardWeek" to "",
                     "totalQuizzesCompleted" to 0L,
                     "totalQuestionsAnswered" to 0L,
                     "totalCorrectAnswers" to 0L,
@@ -1032,6 +1033,131 @@ class QuestRepository(private val db: FirebaseFirestore) {
             batch.commit().await()
 
             Result.success(ChestReward(rarity, bonusXp, coins, chosen, isDuplicate))
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun claimLeaderboardWinnerCrate(
+        rank: Int,
+        currentProfile: UserProfile
+    ): Result<WinnerCrateReward> {
+        var path = "users/unknown"
+        return try {
+            val uid = requireUserId()
+            val tier = GameCatalog.leaderboardRewardForRank(rank)
+                ?: return Result.failure(IllegalArgumentException("Only top 3 leaderboard ranks receive a Winner Crate."))
+            val weekKey = DateUtils.currentWeekKey()
+            if (currentProfile.lastLeaderboardRewardWeek == weekKey) {
+                return Result.failure(IllegalStateException("You already claimed this week's Winner Crate!"))
+            }
+
+            val profileRef = userDoc(uid)
+            val txRef = profileRef.collection("xpTransactions").document("lb_reward_$weekKey")
+            path = txRef.path
+
+            val rarityPool = when (tier.rank) {
+                1 -> listOf(RewardRarity.LEGENDARY, RewardRarity.EPIC)
+                2 -> listOf(RewardRarity.EPIC, RewardRarity.RARE)
+                else -> listOf(RewardRarity.RARE, RewardRarity.EPIC)
+            }
+            val tierCosmetics = GameCatalog.COSMETICS.filter { it.coinPrice > 0L && it.rarity in rarityPool }
+            val unownedTier = tierCosmetics.filter { it.id !in currentProfile.ownedCosmetics }
+            val chosen = (unownedTier.ifEmpty { tierCosmetics }).randomOrNull()
+
+            var isDuplicate = false
+            var totalCoinsAwarded = tier.bonusCoins
+            var rolledRarity = tier.crateRarity
+            var newXp = currentProfile.totalXp
+            var newLevel = currentProfile.level
+
+            db.runTransaction { tx ->
+                val txSnap = tx.get(txRef)
+                if (txSnap.exists()) {
+                    throw IllegalStateException("You already claimed this week's Winner Crate!")
+                }
+                val pSnap = tx.get(profileRef)
+                if (!pSnap.exists()) {
+                    throw IllegalStateException("Profile not found.")
+                }
+                val lastClaimed = pSnap.getString("lastLeaderboardRewardWeek").orEmpty()
+                if (lastClaimed == weekKey) {
+                    throw IllegalStateException("You already claimed this week's Winner Crate!")
+                }
+
+                @Suppress("UNCHECKED_CAST")
+                val owned = ((pSnap.get("ownedCosmetics") as? List<String>) ?: currentProfile.ownedCosmetics).toMutableSet()
+                isDuplicate = false
+                totalCoinsAwarded = tier.bonusCoins
+                if (chosen != null) {
+                    rolledRarity = chosen.rarity
+                    if (chosen.id in owned) {
+                        isDuplicate = true
+                        totalCoinsAwarded += tier.duplicateBonusCoins
+                    } else {
+                        owned.add(chosen.id)
+                    }
+                }
+
+                val baseXp = pSnap.getLong("totalXp") ?: currentProfile.totalXp
+                val baseCoins = pSnap.getLong("coins") ?: currentProfile.coins
+                newXp = baseXp + tier.bonusXp
+                newLevel = GameCatalog.computeLevel(newXp)
+                val nextCoins = (baseCoins + totalCoinsAwarded).coerceAtMost(GameCatalog.MAX_COINS)
+
+                tx.set(
+                    txRef,
+                    mapOf(
+                        "userId" to uid,
+                        "sourceId" to "lb_reward_$weekKey",
+                        "reason" to "Leaderboard #${tier.rank} ${tier.title} Crate",
+                        "amount" to tier.bonusXp,
+                        "createdAt" to FieldValue.serverTimestamp()
+                    )
+                )
+                tx.update(
+                    profileRef,
+                    mapOf(
+                        "totalXp" to newXp,
+                        "level" to newLevel,
+                        "coins" to nextCoins,
+                        "lastLeaderboardRewardWeek" to weekKey,
+                        "ownedCosmetics" to owned.toList().take(100),
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                )
+            }.await()
+
+            if (currentProfile.profilePublic) {
+                runCatching {
+                    syncLeaderboardEntry(
+                        uid = uid,
+                        displayName = currentProfile.displayName,
+                        weeklyXp = newXp,
+                        level = newLevel,
+                        streak = currentProfile.currentStreak,
+                        outfit = currentProfile.equippedOutfit,
+                        accessory = currentProfile.equippedAccessory,
+                        background = currentProfile.equippedBackground
+                    )
+                }
+            }
+
+            Result.success(
+                WinnerCrateReward(
+                    rank = tier.rank,
+                    tierTitle = tier.title,
+                    crateName = tier.crateName,
+                    rarity = rolledRarity,
+                    bonusXp = tier.bonusXp,
+                    coins = totalCoinsAwarded,
+                    cosmetic = chosen,
+                    convertedDuplicate = isDuplicate
+                )
+            )
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {

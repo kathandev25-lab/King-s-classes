@@ -110,14 +110,23 @@ test("Owner can create and update their profile; cross-user access denied", asyn
     })
   );
 
-  // Exiting Master Mode restores normal hearts and coins
+  // Exiting Master Mode restores normal hearts and coins and stores weekly reward claim week
   await assertSucceeds(
     aliceDb.collection("users").doc(ALICE).update({
       isMasterMode: false,
       hearts: 4,
       coins: 60,
       masterHeartsDateKey: "",
+      lastLeaderboardRewardWeek: "2026_W52",
       updatedAt: new Date(Date.now() - 900),
+    })
+  );
+
+  // Overly long reward week key rejected
+  await assertFails(
+    aliceDb.collection("users").doc(ALICE).update({
+      lastLeaderboardRewardWeek: "2026_W52_invalid_too_long_string",
+      updatedAt: new Date(Date.now() - 850),
     })
   );
 
