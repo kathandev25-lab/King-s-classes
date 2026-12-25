@@ -119,6 +119,9 @@ data class UserProfile(
     @get:PropertyName("isMasterMode")
     @PropertyName("isMasterMode")
     val isMasterMode: Boolean = false,
+    val savedNormalHearts: Long = 5L,
+    val savedNormalCoins: Long = 0L,
+    val masterHeartsDateKey: String = "",
     val totalQuizzesCompleted: Long = 0L,
     val totalQuestionsAnswered: Long = 0L,
     val totalCorrectAnswers: Long = 0L,
@@ -245,6 +248,223 @@ data class LeaderboardEntry(
     @ServerTimestamp val updatedAt: Timestamp? = null
 )
 
+@Keep
+@IgnoreExtraProperties
+data class Flashcard(
+    @DocumentId val id: String = "",
+    val userId: String = "",
+    val documentId: String = "",
+    val docTitle: String = "",
+    val topic: String = "",
+    val front: String = "",
+    val back: String = "",
+    val hint: String = "",
+    val mastered: Boolean = false,
+    val reviewCount: Long = 0L,
+    @ServerTimestamp val createdAt: Timestamp? = null,
+    @ServerTimestamp val updatedAt: Timestamp? = null
+)
+
+@Keep
+@IgnoreExtraProperties
+data class Friendship(
+    @DocumentId val id: String = "",
+    val userIds: List<String> = emptyList(),
+    val requesterId: String = "",
+    val recipientId: String = "",
+    val requesterName: String = "",
+    val requesterOutfit: String = "outfit_emerald",
+    val requesterAccessory: String = "acc_none",
+    val requesterBackground: String = "bg_twilight",
+    val requesterLevel: Long = 1L,
+    val recipientName: String = "",
+    val recipientOutfit: String = "outfit_emerald",
+    val recipientAccessory: String = "acc_none",
+    val recipientBackground: String = "bg_twilight",
+    val recipientLevel: Long = 1L,
+    val status: String = "PENDING", // PENDING | ACCEPTED
+    @ServerTimestamp val createdAt: Timestamp? = null,
+    @ServerTimestamp val updatedAt: Timestamp? = null
+) {
+    fun otherUserId(myUid: String): String =
+        if (requesterId == myUid) recipientId else requesterId
+
+    fun otherName(myUid: String): String =
+        if (requesterId == myUid) recipientName else requesterName
+
+    fun otherLevel(myUid: String): Long =
+        if (requesterId == myUid) recipientLevel else requesterLevel
+
+    fun otherOutfit(myUid: String): String =
+        if (requesterId == myUid) recipientOutfit else requesterOutfit
+
+    fun otherAccessory(myUid: String): String =
+        if (requesterId == myUid) recipientAccessory else requesterAccessory
+
+    fun otherBackground(myUid: String): String =
+        if (requesterId == myUid) recipientBackground else requesterBackground
+}
+
+data class BattleQuestion(
+    val id: String = "",
+    val type: QuestionType = QuestionType.MULTIPLE_CHOICE,
+    val topic: String = "",
+    val difficulty: DifficultyLevel = DifficultyLevel.MEDIUM,
+    val prompt: String = "",
+    val options: List<String> = emptyList(),
+    val correctAnswer: String = "",
+    val timeLimitSeconds: Int = 20,
+    val explanation: String = "",
+    val sourceRef: String = ""
+) {
+    fun toMap(): Map<String, Any> = mapOf(
+        "id" to id,
+        "type" to type.name,
+        "topic" to topic.take(100),
+        "difficulty" to difficulty.name,
+        "prompt" to prompt.take(600),
+        "options" to options.map { it.take(200) }.take(4),
+        "correctAnswer" to correctAnswer.take(300),
+        "timeLimitSeconds" to timeLimitSeconds.coerceIn(10, 60).toLong(),
+        "explanation" to explanation.take(600),
+        "sourceRef" to sourceRef.take(160)
+    )
+
+    companion object {
+        @Suppress("UNCHECKED_CAST")
+        fun fromMap(map: Map<String, Any?>): BattleQuestion {
+            val rawOptions = (map["options"] as? List<*>)
+                ?.mapNotNull { it as? String }
+                .orEmpty()
+            return BattleQuestion(
+                id = map["id"] as? String ?: "",
+                type = QuestionType.fromRaw(map["type"] as? String),
+                topic = map["topic"] as? String ?: "General",
+                difficulty = DifficultyLevel.fromRaw(map["difficulty"] as? String),
+                prompt = map["prompt"] as? String ?: "",
+                options = rawOptions,
+                correctAnswer = map["correctAnswer"] as? String ?: "",
+                timeLimitSeconds = ((map["timeLimitSeconds"] as? Number)?.toInt() ?: 20).coerceIn(10, 60),
+                explanation = map["explanation"] as? String ?: "",
+                sourceRef = map["sourceRef"] as? String ?: ""
+            )
+        }
+    }
+}
+
+data class BattleAnswerEntry(
+    val correct: Boolean = false,
+    val timeMs: Long = 0L
+) {
+    fun toMap(): Map<String, Any> = mapOf(
+        "correct" to correct,
+        "timeMs" to timeMs.coerceIn(0L, 120_000L)
+    )
+
+    companion object {
+        fun fromMap(map: Map<String, Any?>): BattleAnswerEntry = BattleAnswerEntry(
+            correct = map["correct"] as? Boolean ?: false,
+            timeMs = ((map["timeMs"] as? Number)?.toLong() ?: 0L).coerceIn(0L, 120_000L)
+        )
+    }
+}
+
+data class BattleQuestionBreakdown(
+    val questionIndex: Int,
+    val myCorrect: Boolean,
+    val myTimeMs: Long,
+    val myPoints: Long,
+    val rivalCorrect: Boolean,
+    val rivalTimeMs: Long,
+    val rivalPoints: Long
+)
+
+@Keep
+@IgnoreExtraProperties
+data class FriendBattle(
+    @DocumentId val id: String = "",
+    val participantIds: List<String> = emptyList(),
+    val challengerId: String = "",
+    val challengerName: String = "",
+    val challengerOutfit: String = "outfit_emerald",
+    val challengerAccessory: String = "acc_none",
+    val challengerBackground: String = "bg_twilight",
+    val opponentId: String = "",
+    val opponentName: String = "",
+    val opponentOutfit: String = "outfit_emerald",
+    val opponentAccessory: String = "acc_none",
+    val opponentBackground: String = "bg_twilight",
+    val docTitle: String = "",
+    val studyDocId: String = "",
+    val studyGuide: String = "",
+    val status: String = "LOBBY", // LOBBY | CHALLENGED | IN_PROGRESS | COMPLETED | DECLINED
+    val challengerReady: Boolean = false,
+    val opponentReady: Boolean = false,
+    val challengerStudyChoice: String = "PENDING", // PENDING | LEARN | SKIP
+    val opponentStudyChoice: String = "PENDING",
+    val questions: List<Map<String, Any>> = emptyList(),
+    val challengerAnswers: List<Map<String, Any>> = emptyList(),
+    val opponentAnswers: List<Map<String, Any>> = emptyList(),
+    val challengerScore: Long = 0L,
+    val challengerPoints: Long = 0L,
+    val challengerTotalTimeMs: Long = 0L,
+    val challengerFinished: Boolean = false,
+    val challengerSettled: Boolean = false,
+    val opponentScore: Long = 0L,
+    val opponentPoints: Long = 0L,
+    val opponentTotalTimeMs: Long = 0L,
+    val opponentFinished: Boolean = false,
+    val opponentSettled: Boolean = false,
+    val winnerId: String = "",
+    val loserId: String = "",
+    val xpStake: Long = 50L,
+    @ServerTimestamp val createdAt: Timestamp? = null,
+    @ServerTimestamp val updatedAt: Timestamp? = null
+) {
+    fun parsedQuestions(): List<BattleQuestion> = questions.map { BattleQuestion.fromMap(it) }
+    fun parsedChallengerAnswers(): List<BattleAnswerEntry> = challengerAnswers.map { BattleAnswerEntry.fromMap(it) }
+    fun parsedOpponentAnswers(): List<BattleAnswerEntry> = opponentAnswers.map { BattleAnswerEntry.fromMap(it) }
+
+    fun myFinished(myUid: String): Boolean = if (challengerId == myUid) challengerFinished else opponentFinished
+    fun mySettled(myUid: String): Boolean = if (challengerId == myUid) challengerSettled else opponentSettled
+    fun myReady(myUid: String): Boolean = if (challengerId == myUid) challengerReady else opponentReady
+    fun rivalReady(myUid: String): Boolean = if (challengerId == myUid) opponentReady else challengerReady
+    fun myStudyChoice(myUid: String): String = if (challengerId == myUid) challengerStudyChoice else opponentStudyChoice
+    fun rivalStudyChoice(myUid: String): String = if (challengerId == myUid) opponentStudyChoice else challengerStudyChoice
+    fun myScore(myUid: String): Long = if (challengerId == myUid) challengerScore else opponentScore
+    fun myPoints(myUid: String): Long = if (challengerId == myUid) challengerPoints else opponentPoints
+    fun myTimeMs(myUid: String): Long = if (challengerId == myUid) challengerTotalTimeMs else opponentTotalTimeMs
+    fun rivalName(myUid: String): String = if (challengerId == myUid) opponentName else challengerName
+    fun rivalScore(myUid: String): Long = if (challengerId == myUid) opponentScore else challengerScore
+    fun rivalPoints(myUid: String): Long = if (challengerId == myUid) opponentPoints else challengerPoints
+    fun rivalTimeMs(myUid: String): Long = if (challengerId == myUid) opponentTotalTimeMs else challengerTotalTimeMs
+    fun rivalFinished(myUid: String): Boolean = if (challengerId == myUid) opponentFinished else challengerFinished
+    fun rivalOutfit(myUid: String): String = if (challengerId == myUid) opponentOutfit else challengerOutfit
+    fun rivalAccessory(myUid: String): String = if (challengerId == myUid) opponentAccessory else challengerAccessory
+    fun rivalBackground(myUid: String): String = if (challengerId == myUid) opponentBackground else challengerBackground
+
+    fun computeBreakdown(myUid: String): List<BattleQuestionBreakdown> {
+        val isChallenger = challengerId == myUid
+        val myAns = if (isChallenger) parsedChallengerAnswers() else parsedOpponentAnswers()
+        val rivalAns = if (isChallenger) parsedOpponentAnswers() else parsedChallengerAnswers()
+        val count = maxOf(questions.size, maxOf(myAns.size, rivalAns.size)).coerceAtMost(5)
+        return (0 until count).map { i ->
+            val m = myAns.getOrNull(i) ?: BattleAnswerEntry(false, 0L)
+            val r = rivalAns.getOrNull(i) ?: BattleAnswerEntry(false, 0L)
+            val (mPts, rPts) = GameCatalog.scoreQuestionPair(m.correct, m.timeMs, r.correct, r.timeMs)
+            BattleQuestionBreakdown(
+                questionIndex = i,
+                myCorrect = m.correct,
+                myTimeMs = m.timeMs,
+                myPoints = mPts,
+                rivalCorrect = r.correct,
+                rivalTimeMs = r.timeMs,
+                rivalPoints = rPts
+            )
+        }
+    }
+}
+
 // --- Domain models for active AI Quizzes & Rewards (in-memory during session) ---
 
 data class MatchingPair(
@@ -349,10 +569,60 @@ enum class CosmeticSlot(val label: String) {
 
 object GameCatalog {
     const val MAX_HEARTS = 5L
+    const val MASTER_MAX_HEARTS = 500L
+    const val MASTER_COINS = 10_000_000L
+    const val MAX_COINS = 10_000_000L
+    const val MAX_LEVEL = 50L
     const val HEART_REFILL_MINUTES = 30L
     const val DAILY_AI_CALL_LIMIT = 10L
     const val EXTRA_CALL_COIN_COST = 150L
+    const val BATTLE_XP_STAKE = 50L
+    const val BATTLE_QUESTION_COUNT = 5
+    const val BATTLE_FAST_POINTS = 10L
+    const val BATTLE_SLOW_POINTS = 5L
     val SPACED_REPETITION_DAYS = longArrayOf(1L, 3L, 7L, 14L, 30L)
+
+    /**
+     * Speed-based battle scoring per question:
+     * - Wrong/timeout: 0 points
+     * - Only one right: 10 points vs 0
+     * - Both right: faster gets 10 points, slower gets 5 points (exact ms tie: both get 10)
+     */
+    fun scoreQuestionPair(
+        aCorrect: Boolean,
+        aTimeMs: Long,
+        bCorrect: Boolean,
+        bTimeMs: Long
+    ): Pair<Long, Long> = when {
+        aCorrect && !bCorrect -> BATTLE_FAST_POINTS to 0L
+        !aCorrect && bCorrect -> 0L to BATTLE_FAST_POINTS
+        !aCorrect && !bCorrect -> 0L to 0L
+        aTimeMs < bTimeMs -> BATTLE_FAST_POINTS to BATTLE_SLOW_POINTS
+        bTimeMs < aTimeMs -> BATTLE_SLOW_POINTS to BATTLE_FAST_POINTS
+        else -> BATTLE_FAST_POINTS to BATTLE_FAST_POINTS
+    }
+
+    fun formatCompactCoins(coins: Long): String = when {
+        coins >= 1_000_000L -> {
+            val m = coins / 1_000_000.0
+            if (coins % 1_000_000L == 0L) "${coins / 1_000_000L}M" else String.format(Locale.US, "%.1fM", m)
+        }
+        coins >= 10_000L -> String.format(Locale.US, "%.1fK", coins / 1_000.0)
+        else -> coins.toString()
+    }
+
+    fun battleTimeLimitSeconds(type: QuestionType, difficulty: DifficultyLevel): Int = when (type) {
+        QuestionType.TRUE_FALSE -> 12
+        QuestionType.MULTIPLE_CHOICE -> when (difficulty) {
+            DifficultyLevel.EASY -> 15
+            DifficultyLevel.MEDIUM -> 20
+            DifficultyLevel.HARD -> 25
+            DifficultyLevel.EXPERT -> 30
+        }
+        QuestionType.FILL_BLANK -> 22
+        QuestionType.SHORT_ANSWER -> 30
+        QuestionType.MATCHING -> 35
+    }
 
     val STREAK_MILESTONES = listOf(
         StreakMilestone(3L, "First Steps", 30L),
@@ -365,30 +635,35 @@ object GameCatalog {
 
     fun levelTitle(level: Long): String = when {
         level <= 1L -> "Beginner"
-        level == 2L -> "Curious Learner"
-        level == 3L -> "Knowledge Seeker"
-        level == 4L -> "Scholar"
-        level == 5L -> "Expert"
-        level == 6L -> "Master"
-        level == 7L -> "Grandmaster"
-        level == 8L -> "Legendary Scholar"
-        level == 9L -> "Sage"
-        else -> "Mythic Archmage"
+        level in 2L..4L -> "Curious Learner"
+        level in 5L..7L -> "Knowledge Seeker"
+        level in 8L..10L -> "Scholar"
+        level in 11L..14L -> "Adept"
+        level in 15L..19L -> "Expert"
+        level in 20L..24L -> "Strategist"
+        level in 25L..29L -> "Master"
+        level in 30L..34L -> "Grandmaster"
+        level in 35L..39L -> "Sage"
+        level in 40L..44L -> "Archmage"
+        level in 45L..47L -> "Imperial Scholar"
+        level in 48L..49L -> "Sovereign"
+        else -> "King"
     }
 
-    /** Cumulative XP required to reach a given level (quadratic RPG curve). */
+    /** Cumulative XP required to reach a given level (capped at Level 50 = King). */
     fun xpForLevel(level: Long): Long {
-        if (level <= 1L) return 0L
+        val target = level.coerceIn(1L, MAX_LEVEL)
+        if (target <= 1L) return 0L
         var total = 0L
-        for (l in 1L until level) {
-            total += 120L + (l - 1L) * 80L
+        for (l in 1L until target) {
+            total += 120L + (l - 1L) * 65L
         }
         return total
     }
 
     fun computeLevel(totalXp: Long): Long {
         var lvl = 1L
-        while (lvl < 99L && totalXp >= xpForLevel(lvl + 1L)) {
+        while (lvl < MAX_LEVEL && totalXp >= xpForLevel(lvl + 1L)) {
             lvl++
         }
         return lvl
@@ -396,6 +671,9 @@ object GameCatalog {
 
     fun xpProgressInCurrentLevel(totalXp: Long): Pair<Long, Long> {
         val lvl = computeLevel(totalXp)
+        if (lvl >= MAX_LEVEL) {
+            return 1L to 1L
+        }
         val floor = xpForLevel(lvl)
         val ceil = xpForLevel(lvl + 1L)
         return (totalXp - floor) to maxOf(1L, ceil - floor)

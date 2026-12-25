@@ -167,6 +167,59 @@ class QuestRepository(private val db: FirebaseFirestore) {
         )
     }
 
+    fun observeFlashcards(): Flow<List<Flashcard>> = flow {
+        val uid = requireUserId()
+        val path = "users/$uid/flashcards"
+        emitAll(
+            userDoc(uid).collection("flashcards")
+                .orderBy("createdAt", Query.Direction.DESCENDING)
+                .limit(120)
+                .snapshots()
+                .map { snap ->
+                    snap.toObjects(Flashcard::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                }
+                .catch { error ->
+                    logStreamError(error, OperationType.LIST, path, uid)
+                    throw error
+                }
+        )
+    }
+
+    fun observeFriendships(): Flow<List<Friendship>> = flow {
+        val uid = requireUserId()
+        val path = "friendships"
+        emitAll(
+            db.collection("friendships")
+                .whereArrayContains("userIds", uid)
+                .snapshots()
+                .map { snap ->
+                    snap.toObjects(Friendship::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                }
+                .catch { error ->
+                    logStreamError(error, OperationType.LIST, path, uid)
+                    throw error
+                }
+        )
+    }
+
+    fun observeBattles(): Flow<List<FriendBattle>> = flow {
+        val uid = requireUserId()
+        val path = "battles"
+        emitAll(
+            db.collection("battles")
+                .whereArrayContains("participantIds", uid)
+                .snapshots()
+                .map { snap ->
+                    snap.toObjects(FriendBattle::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                        .sortedByDescending { it.updatedAt?.toDate()?.time ?: it.createdAt?.toDate()?.time ?: 0L }
+                }
+                .catch { error ->
+                    logStreamError(error, OperationType.LIST, path, uid)
+                    throw error
+                }
+        )
+    }
+
     private fun logStreamError(error: Throwable, op: OperationType, path: String, uid: String) {
         val fsError = generateSequence(error) { it.cause }
             .filterIsInstance<FirebaseFirestoreException>()
@@ -213,6 +266,9 @@ class QuestRepository(private val db: FirebaseFirestore) {
                     "aiCallsDateKey" to DateUtils.todayPacificKey(),
                     "extraCallPurchasedDateKey" to "",
                     "isMasterMode" to false,
+                    "savedNormalHearts" to GameCatalog.MAX_HEARTS,
+                    "savedNormalCoins" to 60L,
+                    "masterHeartsDateKey" to "",
                     "totalQuizzesCompleted" to 0L,
                     "totalQuestionsAnswered" to 0L,
                     "totalCorrectAnswers" to 0L,
@@ -247,7 +303,15 @@ class QuestRepository(private val db: FirebaseFirestore) {
                 val profile = snap.toObject(UserProfile::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
                 if (profile != null) {
                     val updates = mutableMapOf<String, Any>()
-                    if (profile.hearts < GameCatalog.MAX_HEARTS) {
+                    if (profile.isMasterMode) {
+                        if (profile.masterHeartsDateKey != today) {
+                            updates["hearts"] = GameCatalog.MASTER_MAX_HEARTS
+                            updates["masterHeartsDateKey"] = today
+                        }
+                        if (profile.coins > GameCatalog.MAX_COINS) {
+                            updates["coins"] = GameCatalog.MAX_COINS
+                        }
+                    } else if (profile.hearts < GameCatalog.MAX_HEARTS) {
                         val lastMs = profile.lastHeartRefillAt?.toDate()?.time ?: System.currentTimeMillis()
                         val elapsedMin = (System.currentTimeMillis() - lastMs) / 60_000L
                         val gained = (elapsedMin / GameCatalog.HEART_REFILL_MINUTES)
@@ -359,13 +423,15 @@ class QuestRepository(private val db: FirebaseFirestore) {
             val ref = userDoc(uid)
             path = ref.path
             val snap = ref.get().await()
-            val cur = snap.getLong("hearts") ?: GameCatalog.MAX_HEARTS
+            val isMaster = snap.getBoolean("isMasterMode") == true
+            val maxHearts = if (isMaster) GameCatalog.MASTER_MAX_HEARTS else GameCatalog.MAX_HEARTS
+            val cur = snap.getLong("hearts") ?: maxHearts
             val next = maxOf(0L, cur - 1L)
             val updates = mutableMapOf<String, Any>(
                 "hearts" to next,
                 "updatedAt" to FieldValue.serverTimestamp()
             )
-            if (cur == GameCatalog.MAX_HEARTS) {
+            if (!isMaster && cur == GameCatalog.MAX_HEARTS) {
                 updates["lastHeartRefillAt"] = FieldValue.serverTimestamp()
             }
             ref.update(updates).await()
@@ -639,8 +705,9 @@ class QuestRepository(private val db: FirebaseFirestore) {
             val dailyChestUnlocked = quiz.mode == QuizMode.DAILY_QUEST && currentProfile.dailyChestClaimedDate != today
 
             // Heart restoration for Memory Revival
-            val heartsRestored = if (quiz.mode == QuizMode.MEMORY_REVIVAL && correctCount >= (total + 1) / 2 && currentProfile.hearts < GameCatalog.MAX_HEARTS) 1 else 0
-            val nextHearts = minOf(GameCatalog.MAX_HEARTS, currentProfile.hearts + heartsRestored)
+            val maxHeartsCap = if (currentProfile.isMasterMode) GameCatalog.MASTER_MAX_HEARTS else GameCatalog.MAX_HEARTS
+            val heartsRestored = if (quiz.mode == QuizMode.MEMORY_REVIVAL && correctCount >= (total + 1) / 2 && currentProfile.hearts < maxHeartsCap) 1 else 0
+            val nextHearts = minOf(maxHeartsCap, currentProfile.hearts + heartsRestored)
 
             // Cosmetics & achievements evaluation
             val owned = currentProfile.ownedCosmetics.toMutableSet()
@@ -673,7 +740,7 @@ class QuestRepository(private val db: FirebaseFirestore) {
             unlockIf(totalQuizzes >= 100L, "dedicated_100")
             unlockIf(owned.size >= 15, "collector")
 
-            val finalCoins = currentProfile.coins + coinsEarned + (milestoneHit?.bonusCoins ?: 0L)
+            val finalCoins = (currentProfile.coins + coinsEarned + (milestoneHit?.bonusCoins ?: 0L)).coerceAtMost(GameCatalog.MAX_COINS)
 
             // Write immutable session record & XP transaction ledger + update profile & daily activity
             val batch = db.batch()
@@ -956,7 +1023,7 @@ class QuestRepository(private val db: FirebaseFirestore) {
                 mapOf(
                     "totalXp" to newXp,
                     "level" to newLevel,
-                    "coins" to currentProfile.coins + coins,
+                    "coins" to (currentProfile.coins + coins).coerceAtMost(GameCatalog.MAX_COINS),
                     "dailyChestClaimedDate" to today,
                     "ownedCosmetics" to owned.toList().take(100),
                     "updatedAt" to FieldValue.serverTimestamp()
@@ -1118,12 +1185,41 @@ class QuestRepository(private val db: FirebaseFirestore) {
             val uid = requireUserId()
             val ref = userDoc(uid)
             path = ref.path
-            ref.update(
-                mapOf(
-                    "isMasterMode" to enabled,
-                    "updatedAt" to FieldValue.serverTimestamp()
-                )
-            ).await()
+            val today = DateUtils.todayKey()
+            db.runTransaction { tx ->
+                val snap = tx.get(ref)
+                if (!snap.exists()) return@runTransaction
+                val currentlyMaster = snap.getBoolean("isMasterMode") == true
+                if (enabled && !currentlyMaster) {
+                    val normalHearts = (snap.getLong("hearts") ?: GameCatalog.MAX_HEARTS).coerceIn(0L, GameCatalog.MAX_HEARTS)
+                    val normalCoins = (snap.getLong("coins") ?: 0L).coerceIn(0L, GameCatalog.MAX_COINS)
+                    tx.update(
+                        ref,
+                        mapOf(
+                            "isMasterMode" to true,
+                            "savedNormalHearts" to normalHearts,
+                            "savedNormalCoins" to normalCoins,
+                            "hearts" to GameCatalog.MASTER_MAX_HEARTS,
+                            "coins" to GameCatalog.MASTER_COINS,
+                            "masterHeartsDateKey" to today,
+                            "updatedAt" to FieldValue.serverTimestamp()
+                        )
+                    )
+                } else if (!enabled && currentlyMaster) {
+                    val restoreHearts = (snap.getLong("savedNormalHearts") ?: GameCatalog.MAX_HEARTS).coerceIn(0L, GameCatalog.MAX_HEARTS)
+                    val restoreCoins = (snap.getLong("savedNormalCoins") ?: 0L).coerceIn(0L, GameCatalog.MAX_COINS)
+                    tx.update(
+                        ref,
+                        mapOf(
+                            "isMasterMode" to false,
+                            "hearts" to restoreHearts,
+                            "coins" to restoreCoins,
+                            "masterHeartsDateKey" to "",
+                            "updatedAt" to FieldValue.serverTimestamp()
+                        )
+                    )
+                }
+            }.await()
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e
@@ -1174,6 +1270,579 @@ class QuestRepository(private val db: FirebaseFirestore) {
             throw e
         } catch (e: Exception) {
             handleFirestoreError(e, OperationType.DELETE, path)
+            Result.failure(e)
+        }
+    }
+
+    // --- Flashcards ---
+
+    suspend fun saveFlashcards(cards: List<Flashcard>): Result<Int> {
+        var path = "users/unknown/flashcards"
+        return try {
+            val uid = requireUserId()
+            val col = userDoc(uid).collection("flashcards")
+            path = col.path
+            val batch = db.batch()
+            val safeCards = cards.take(20)
+            safeCards.forEach { card ->
+                val docId = card.id.ifBlank { UUID.randomUUID().toString() }
+                val ref = col.document(docId)
+                batch.set(
+                    ref,
+                    mapOf(
+                        "userId" to uid,
+                        "documentId" to card.documentId.take(128),
+                        "docTitle" to card.docTitle.take(140),
+                        "topic" to card.topic.take(120),
+                        "front" to card.front.trim().take(600),
+                        "back" to card.back.trim().take(1500),
+                        "hint" to card.hint.trim().take(400),
+                        "mastered" to false,
+                        "reviewCount" to 0L,
+                        "createdAt" to FieldValue.serverTimestamp(),
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                )
+            }
+            batch.commit().await()
+            Result.success(safeCards.size)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.CREATE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun updateFlashcardMastery(cardId: String, mastered: Boolean, reviewCount: Long): Result<Unit> {
+        var path = "users/unknown/flashcards/$cardId"
+        return try {
+            val uid = requireUserId()
+            val ref = userDoc(uid).collection("flashcards").document(cardId)
+            path = ref.path
+            ref.update(
+                mapOf(
+                    "mastered" to mastered,
+                    "reviewCount" to reviewCount.coerceIn(0L, 100_000L),
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun deleteFlashcard(cardId: String): Result<Unit> {
+        var path = "users/unknown/flashcards/$cardId"
+        return try {
+            val uid = requireUserId()
+            val ref = userDoc(uid).collection("flashcards").document(cardId)
+            path = ref.path
+            ref.delete().await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.DELETE, path)
+            Result.failure(e)
+        }
+    }
+
+    // --- Friends ---
+
+    private fun pairIdFor(uidA: String, uidB: String): String =
+        if (uidA <= uidB) "${uidA}_$uidB" else "${uidB}_$uidA"
+
+    suspend fun sendFriendRequest(myProfile: UserProfile, target: LeaderboardEntry): Result<Unit> {
+        var path = "friendships"
+        return try {
+            val uid = requireUserId()
+            val targetId = target.userId.ifBlank { target.id }
+            if (targetId.isBlank() || targetId == uid) {
+                return Result.failure(IllegalArgumentException("You cannot add yourself as a friend."))
+            }
+            val pairId = pairIdFor(uid, targetId)
+            val ref = db.collection("friendships").document(pairId)
+            path = ref.path
+            val existing = ref.get().await()
+            if (existing.exists()) {
+                val status = existing.getString("status").orEmpty()
+                val msg = if (status == "ACCEPTED") "You are already friends!" else "Friend request already pending."
+                return Result.failure(IllegalStateException(msg))
+            }
+            val sortedIds = listOf(uid, targetId).sorted()
+            ref.set(
+                mapOf(
+                    "userIds" to sortedIds,
+                    "requesterId" to uid,
+                    "recipientId" to targetId,
+                    "requesterName" to myProfile.displayName.trim().take(60).ifBlank { "Learner" },
+                    "requesterOutfit" to myProfile.equippedOutfit.take(40),
+                    "requesterAccessory" to myProfile.equippedAccessory.take(40),
+                    "requesterBackground" to myProfile.equippedBackground.take(40),
+                    "requesterLevel" to myProfile.level.coerceIn(1L, 200L),
+                    "recipientName" to target.displayName.trim().take(60).ifBlank { "Learner" },
+                    "recipientOutfit" to target.equippedOutfit.take(40),
+                    "recipientAccessory" to target.equippedAccessory.take(40),
+                    "recipientBackground" to target.equippedBackground.take(40),
+                    "recipientLevel" to target.level.coerceIn(1L, 200L),
+                    "status" to "PENDING",
+                    "createdAt" to FieldValue.serverTimestamp(),
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.CREATE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun acceptFriendRequest(friendshipId: String): Result<Unit> {
+        var path = "friendships/$friendshipId"
+        return try {
+            requireUserId()
+            val ref = db.collection("friendships").document(friendshipId)
+            path = ref.path
+            ref.update(
+                mapOf(
+                    "status" to "ACCEPTED",
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun removeFriendship(friendshipId: String): Result<Unit> {
+        var path = "friendships/$friendshipId"
+        return try {
+            requireUserId()
+            val ref = db.collection("friendships").document(friendshipId)
+            path = ref.path
+            ref.delete().await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.DELETE, path)
+            Result.failure(e)
+        }
+    }
+
+    // --- 1v1 Timed Friend Battles (5 questions, ±50 XP) ---
+
+    suspend fun createBattleChallenge(
+        myProfile: UserProfile,
+        friendUid: String,
+        friendName: String,
+        friendOutfit: String,
+        friendAccessory: String,
+        friendBackground: String,
+        docTitle: String,
+        studyDocId: String,
+        studyGuide: String,
+        questions: List<BattleQuestion>
+    ): Result<String> {
+        var path = "battles"
+        return try {
+            val uid = requireUserId()
+            if (friendUid.isBlank() || friendUid == uid) {
+                return Result.failure(IllegalArgumentException("Select a valid friend to battle."))
+            }
+            if (questions.size != GameCatalog.BATTLE_QUESTION_COUNT) {
+                return Result.failure(
+                    IllegalStateException("Battle requires exactly ${GameCatalog.BATTLE_QUESTION_COUNT} questions.")
+                )
+            }
+            val battleId = UUID.randomUUID().toString()
+            val ref = db.collection("battles").document(battleId)
+            path = ref.path
+            val sortedIds = listOf(uid, friendUid).sorted()
+            ref.set(
+                mapOf(
+                    "participantIds" to sortedIds,
+                    "challengerId" to uid,
+                    "challengerName" to myProfile.displayName.trim().take(60).ifBlank { "Challenger" },
+                    "challengerOutfit" to myProfile.equippedOutfit.take(40),
+                    "challengerAccessory" to myProfile.equippedAccessory.take(40),
+                    "challengerBackground" to myProfile.equippedBackground.take(40),
+                    "opponentId" to friendUid,
+                    "opponentName" to friendName.trim().take(60).ifBlank { "Friend" },
+                    "opponentOutfit" to friendOutfit.take(40),
+                    "opponentAccessory" to friendAccessory.take(40),
+                    "opponentBackground" to friendBackground.take(40),
+                    "docTitle" to docTitle.trim().take(140),
+                    "studyDocId" to studyDocId.take(128),
+                    "studyGuide" to studyGuide.trim().take(5900),
+                    "status" to "LOBBY",
+                    "challengerReady" to false,
+                    "opponentReady" to false,
+                    "challengerStudyChoice" to "PENDING",
+                    "opponentStudyChoice" to "PENDING",
+                    "questions" to questions.map { it.toMap() },
+                    "challengerAnswers" to emptyList<Map<String, Any>>(),
+                    "opponentAnswers" to emptyList<Map<String, Any>>(),
+                    "challengerScore" to 0L,
+                    "challengerPoints" to 0L,
+                    "challengerTotalTimeMs" to 0L,
+                    "challengerFinished" to false,
+                    "challengerSettled" to false,
+                    "opponentScore" to 0L,
+                    "opponentPoints" to 0L,
+                    "opponentTotalTimeMs" to 0L,
+                    "opponentFinished" to false,
+                    "opponentSettled" to false,
+                    "winnerId" to "",
+                    "loserId" to "",
+                    "xpStake" to GameCatalog.BATTLE_XP_STAKE,
+                    "createdAt" to FieldValue.serverTimestamp(),
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+            Result.success(battleId)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.CREATE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun saveBattleStudyGuide(battleId: String, studyGuide: String): Result<Unit> {
+        var path = "battles/$battleId"
+        return try {
+            requireUserId()
+            val ref = db.collection("battles").document(battleId)
+            path = ref.path
+            ref.update(
+                mapOf(
+                    "studyGuide" to studyGuide.trim().take(5900),
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun setBattleStudyChoice(battleId: String, choice: String): Result<Unit> {
+        var path = "battles/$battleId"
+        return try {
+            val uid = requireUserId()
+            val ref = db.collection("battles").document(battleId)
+            path = ref.path
+            val safeChoice = if (choice in listOf("LEARN", "SKIP", "PENDING")) choice else "LEARN"
+            db.runTransaction { tx ->
+                val snap = tx.get(ref)
+                if (!snap.exists()) return@runTransaction
+                val isChallenger = uid == snap.getString("challengerId").orEmpty()
+                val field = if (isChallenger) "challengerStudyChoice" else "opponentStudyChoice"
+                tx.update(
+                    ref,
+                    mapOf(
+                        field to safeChoice,
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                )
+            }.await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(e)
+        }
+    }
+
+    /**
+     * Marks a player as Ready (either after learning with Kat AI or skipping/denying study).
+     * When BOTH players are Ready, transitions status to IN_PROGRESS so the battle starts!
+     */
+    suspend fun setBattleReady(
+        battleId: String,
+        ready: Boolean,
+        studyChoice: String
+    ): Result<Boolean> {
+        var path = "battles/$battleId"
+        return try {
+            val uid = requireUserId()
+            val ref = db.collection("battles").document(battleId)
+            path = ref.path
+            val safeChoice = if (studyChoice in listOf("LEARN", "SKIP", "PENDING")) studyChoice else "SKIP"
+            var bothStarted = false
+            db.runTransaction { tx ->
+                val snap = tx.get(ref)
+                if (!snap.exists()) return@runTransaction
+                val challengerId = snap.getString("challengerId").orEmpty()
+                val isChallenger = uid == challengerId
+                val cReady = if (isChallenger) ready else (snap.getBoolean("challengerReady") ?: false)
+                val oReady = if (!isChallenger) ready else (snap.getBoolean("opponentReady") ?: false)
+                val currentStatus = snap.getString("status").orEmpty()
+
+                val updates = mutableMapOf<String, Any>(
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+                if (isChallenger) {
+                    updates["challengerReady"] = ready
+                    updates["challengerStudyChoice"] = safeChoice
+                } else {
+                    updates["opponentReady"] = ready
+                    updates["opponentStudyChoice"] = safeChoice
+                }
+                if (cReady && oReady && currentStatus in listOf("LOBBY", "CHALLENGED")) {
+                    updates["status"] = "IN_PROGRESS"
+                    bothStarted = true
+                }
+                tx.update(ref, updates)
+            }.await()
+            Result.success(bothStarted)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun declineBattle(battleId: String): Result<Unit> {
+        var path = "battles/$battleId"
+        return try {
+            requireUserId()
+            val ref = db.collection("battles").document(battleId)
+            path = ref.path
+            ref.update(
+                mapOf(
+                    "status" to "DECLINED",
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(e)
+        }
+    }
+
+    @Suppress("UNCHECKED_CAST")
+    suspend fun submitBattleResult(
+        battleId: String,
+        answers: List<BattleAnswerEntry>
+    ): Result<Unit> {
+        var path = "battles/$battleId"
+        return try {
+            val uid = requireUserId()
+            val ref = db.collection("battles").document(battleId)
+            path = ref.path
+            val safeAnswers = answers.take(GameCatalog.BATTLE_QUESTION_COUNT)
+            val safeScore = safeAnswers.count { it.correct }.coerceIn(0, GameCatalog.BATTLE_QUESTION_COUNT).toLong()
+            val safeTime = safeAnswers.sumOf { it.timeMs.coerceIn(0L, 120_000L) }.coerceIn(0L, 600_000L)
+            val serialized = safeAnswers.map { it.toMap() }
+
+            db.runTransaction { tx ->
+                val snap = tx.get(ref)
+                if (!snap.exists()) throw IllegalStateException("Battle not found.")
+                val challengerId = snap.getString("challengerId").orEmpty()
+                val opponentId = snap.getString("opponentId").orEmpty()
+                val isChallenger = uid == challengerId
+
+                val cFinished = if (isChallenger) true else (snap.getBoolean("challengerFinished") ?: false)
+                val oFinished = if (!isChallenger) true else (snap.getBoolean("opponentFinished") ?: false)
+                val cTime = if (isChallenger) safeTime else (snap.getLong("challengerTotalTimeMs") ?: 0L)
+                val oTime = if (!isChallenger) safeTime else (snap.getLong("opponentTotalTimeMs") ?: 0L)
+
+                val cAns = if (isChallenger) {
+                    safeAnswers
+                } else {
+                    (snap.get("challengerAnswers") as? List<Map<String, Any?>>).orEmpty().map { BattleAnswerEntry.fromMap(it) }
+                }
+                val oAns = if (!isChallenger) {
+                    safeAnswers
+                } else {
+                    (snap.get("opponentAnswers") as? List<Map<String, Any?>>).orEmpty().map { BattleAnswerEntry.fromMap(it) }
+                }
+
+                val updates = mutableMapOf<String, Any>(
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+                if (isChallenger) {
+                    updates["challengerAnswers"] = serialized
+                    updates["challengerScore"] = safeScore
+                    updates["challengerTotalTimeMs"] = safeTime
+                    updates["challengerFinished"] = true
+                } else {
+                    updates["opponentAnswers"] = serialized
+                    updates["opponentScore"] = safeScore
+                    updates["opponentTotalTimeMs"] = safeTime
+                    updates["opponentFinished"] = true
+                }
+
+                if (cFinished && oFinished) {
+                    var cPoints = 0L
+                    var oPoints = 0L
+                    val qCount = maxOf(cAns.size, oAns.size).coerceAtMost(GameCatalog.BATTLE_QUESTION_COUNT)
+                    for (i in 0 until qCount) {
+                        val ca = cAns.getOrNull(i) ?: BattleAnswerEntry(false, 0L)
+                        val oa = oAns.getOrNull(i) ?: BattleAnswerEntry(false, 0L)
+                        val (cp, op) = GameCatalog.scoreQuestionPair(ca.correct, ca.timeMs, oa.correct, oa.timeMs)
+                        cPoints += cp
+                        oPoints += op
+                    }
+
+                    updates["challengerPoints"] = cPoints.coerceIn(0L, 50L)
+                    updates["opponentPoints"] = oPoints.coerceIn(0L, 50L)
+                    updates["status"] = "COMPLETED"
+                    when {
+                        cPoints > oPoints -> {
+                            updates["winnerId"] = challengerId
+                            updates["loserId"] = opponentId
+                        }
+                        oPoints > cPoints -> {
+                            updates["winnerId"] = opponentId
+                            updates["loserId"] = challengerId
+                        }
+                        cTime < oTime -> {
+                            updates["winnerId"] = challengerId
+                            updates["loserId"] = opponentId
+                        }
+                        oTime < cTime -> {
+                            updates["winnerId"] = opponentId
+                            updates["loserId"] = challengerId
+                        }
+                        else -> {
+                            updates["winnerId"] = "DRAW"
+                            updates["loserId"] = ""
+                        }
+                    }
+                } else {
+                    updates["status"] = "IN_PROGRESS"
+                }
+
+                tx.update(ref, updates)
+            }.await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(e)
+        }
+    }
+
+    /**
+     * Idempotently applies +50 XP (winner), -50 XP (loser, clamped >= 0), or 0 XP (draw).
+     * Never writes a negative xpTransactions record (rules enforce amount > 0).
+     */
+    suspend fun settleCompletedBattle(
+        battle: FriendBattle,
+        currentProfile: UserProfile
+    ): Result<Long> {
+        var path = "battles/${battle.id}"
+        return try {
+            val uid = requireUserId()
+            if (battle.status != "COMPLETED" || battle.mySettled(uid)) return Result.success(0L)
+            val isChallenger = battle.challengerId == uid
+            val settledField = if (isChallenger) "challengerSettled" else "opponentSettled"
+            val battleRef = db.collection("battles").document(battle.id)
+            path = battleRef.path
+
+            val xpDelta = when {
+                battle.winnerId == "DRAW" -> 0L
+                battle.winnerId == uid -> battle.xpStake
+                battle.loserId == uid -> -battle.xpStake
+                else -> 0L
+            }
+
+            val profileRef = userDoc(uid)
+            val txRef = profileRef.collection("xpTransactions").document("battle_${battle.id}")
+            var applied = false
+            var newXp = currentProfile.totalXp
+            var newLevel = currentProfile.level
+
+            db.runTransaction { tx ->
+                val bSnap = tx.get(battleRef)
+                if (!bSnap.exists()) return@runTransaction
+                if (bSnap.getBoolean(settledField) == true) return@runTransaction
+                val pSnap = tx.get(profileRef)
+                if (!pSnap.exists()) return@runTransaction
+
+                val currentXp = pSnap.getLong("totalXp") ?: currentProfile.totalXp
+                newXp = (currentXp + xpDelta).coerceAtLeast(0L)
+                newLevel = GameCatalog.computeLevel(newXp)
+
+                if (xpDelta > 0L) {
+                    val txSnap = tx.get(txRef)
+                    if (!txSnap.exists()) {
+                        tx.set(
+                            txRef,
+                            mapOf(
+                                "userId" to uid,
+                                "sourceId" to "battle_${battle.id}",
+                                "reason" to "Won 1v1 Battle vs ${battle.rivalName(uid)}".take(150),
+                                "amount" to xpDelta.coerceIn(1L, 2000L),
+                                "createdAt" to FieldValue.serverTimestamp()
+                            )
+                        )
+                    }
+                }
+
+                if (xpDelta != 0L) {
+                    tx.update(
+                        profileRef,
+                        mapOf(
+                            "totalXp" to newXp,
+                            "level" to newLevel,
+                            "updatedAt" to FieldValue.serverTimestamp()
+                        )
+                    )
+                }
+
+                tx.update(
+                    battleRef,
+                    mapOf(
+                        settledField to true,
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                )
+                applied = true
+            }.await()
+
+            if (applied && xpDelta != 0L && currentProfile.profilePublic) {
+                runCatching {
+                    syncLeaderboardEntry(
+                        uid = uid,
+                        displayName = currentProfile.displayName,
+                        weeklyXp = newXp,
+                        level = newLevel,
+                        streak = currentProfile.currentStreak,
+                        outfit = currentProfile.equippedOutfit,
+                        accessory = currentProfile.equippedAccessory,
+                        background = currentProfile.equippedBackground
+                    )
+                }
+            }
+            Result.success(if (applied) xpDelta else 0L)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
             Result.failure(e)
         }
     }

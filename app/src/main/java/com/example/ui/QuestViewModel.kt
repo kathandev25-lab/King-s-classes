@@ -6,14 +6,20 @@ import android.util.Log
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.core.AiSettingsStore
+import com.example.core.HapticFeedbackHelper
 import com.example.core.PdfTextExtractor
+import com.example.core.ReminderManager
 import com.example.data.ActiveQuiz
 import com.example.data.AvatarCosmetic
+import com.example.data.BattleAnswerEntry
 import com.example.data.ChestReward
 import com.example.data.DailyActivity
 import com.example.data.DateUtils
 import com.example.data.DifficultyLevel
 import com.example.data.DocumentStatus
+import com.example.data.Flashcard
+import com.example.data.FriendBattle
+import com.example.data.Friendship
 import com.example.data.GameCatalog
 import com.example.data.LeaderboardEntry
 import com.example.data.QuestAiRepository
@@ -26,6 +32,8 @@ import com.example.data.ThemeMode
 import com.example.data.TopicMastery
 import com.example.data.TutorMessage
 import com.example.data.UserProfile
+import com.google.firebase.Firebase
+import com.google.firebase.auth.auth
 import com.google.firebase.firestore.FirebaseFirestoreException
 import java.util.UUID
 import kotlinx.coroutines.CancellationException
@@ -47,7 +55,11 @@ sealed interface QuestOverlay {
     data object AvatarStudio : QuestOverlay
     data object Achievements : QuestOverlay
     data object Stats : QuestOverlay
-    data object Leaderboard : QuestOverlay
+    data object Leaderboard : QuestOverlay {
+        var pendingTab: Int = 0
+    }
+    data object Flashcards : QuestOverlay
+    data class FriendBattleOverlay(val battleId: String) : QuestOverlay
     data object MemoryRevival : QuestOverlay
     data class TopicPicker(val docId: String) : QuestOverlay
 }
@@ -61,8 +73,13 @@ data class QuestUiState(
     val weeklyActivity: List<DailyActivity> = emptyList(),
     val tutorMessages: List<TutorMessage> = emptyList(),
     val leaderboard: List<LeaderboardEntry> = emptyList(),
+    val flashcards: List<Flashcard> = emptyList(),
+    val friendships: List<Friendship> = emptyList(),
+    val battles: List<FriendBattle> = emptyList(),
     val overlay: QuestOverlay = QuestOverlay.None,
     val isGeneratingQuiz: Boolean = false,
+    val isGeneratingFlashcards: Boolean = false,
+    val isCreatingBattle: Boolean = false,
     val generatingLabel: String = "",
     val isUploadingPdf: Boolean = false,
     val uploadStatusText: String = "",
@@ -77,8 +94,15 @@ data class QuestUiState(
     val quizStartEpochMs: Long = 0L,
     val hasPersonalApiKey: Boolean = false,
     val personalApiKeyMasked: String = "",
-    val isBuyingExtraCall: Boolean = false
+    val isBuyingExtraCall: Boolean = false,
+    val hapticsEnabled: Boolean = true,
+    val reminderEnabled: Boolean = false,
+    val reminderHour: Int = 19,
+    val reminderMinute: Int = 0
 ) {
+    val myUid: String
+        get() = profile.userId
+
     val todayPtKey: String
         get() = DateUtils.todayPacificKey()
 
@@ -117,6 +141,31 @@ data class QuestUiState(
 
     val masteredCount: Int
         get() = topicMasteries.count { it.stage == "MASTERED" }
+
+    val unmasteredFlashcardsCount: Int
+        get() = flashcards.count { !it.mastered }
+
+    val acceptedFriends: List<Friendship>
+        get() = friendships.filter { it.status == "ACCEPTED" }
+
+    val incomingFriendRequests: List<Friendship>
+        get() = friendships.filter { it.status == "PENDING" && it.recipientId == myUid }
+
+    val pendingSentRequests: List<Friendship>
+        get() = friendships.filter { it.status == "PENDING" && it.requesterId == myUid }
+
+    val incomingBattleChallenges: List<FriendBattle>
+        get() = battles.filter {
+            (it.status == "LOBBY" || it.status == "CHALLENGED") && it.opponentId == myUid && !it.opponentReady
+        }
+
+    val activeBattles: List<FriendBattle>
+        get() = battles.filter {
+            it.status == "LOBBY" || it.status == "CHALLENGED" || it.status == "IN_PROGRESS"
+        }
+
+    val socialBadgeCount: Int
+        get() = incomingFriendRequests.size + incomingBattleChallenges.size
 }
 
 class QuestViewModel(
@@ -131,15 +180,51 @@ class QuestViewModel(
         AiSettingsStore.getPersonalApiKey(appContext).let { key ->
             QuestUiState(
                 hasPersonalApiKey = key.isNotBlank(),
-                personalApiKeyMasked = AiSettingsStore.maskedKeyLabel(key)
+                personalApiKeyMasked = AiSettingsStore.maskedKeyLabel(key),
+                hapticsEnabled = HapticFeedbackHelper.isEnabled(appContext),
+                reminderEnabled = ReminderManager.isEnabled(appContext),
+                reminderHour = ReminderManager.getHour(appContext),
+                reminderMinute = ReminderManager.getMinute(appContext)
             )
         }
     )
     val uiState: StateFlow<QuestUiState> = _uiState.asStateFlow()
+    private val settlingBattleIds = mutableSetOf<String>()
 
     init {
+        ReminderManager.ensureChannel(appContext)
         initializeAccount()
         observeAllStreams()
+    }
+
+    private fun refreshDailyReminderCopy() {
+        val s = _uiState.value
+        val today = DateUtils.todayKey()
+        val dailyDone = s.profile.dailyQuestDate == today && s.profile.dailyQuestDone
+        val dueTopics = s.dueForReviewTopics.size
+        val dueCards = s.unmasteredFlashcardsCount
+        val challenges = s.incomingBattleChallenges.size
+        val streak = s.profile.currentStreak
+
+        val title = when {
+            challenges > 0 -> "$challenges Battle Challenge${if (challenges > 1) "s" else ""} Waiting!"
+            !dailyDone -> "Today's King's Classes Quest is Ready"
+            dueTopics > 0 -> "Time to Revive $dueTopics Study Topic${if (dueTopics > 1) "s" else ""}"
+            dueCards > 0 -> "Review $dueCards Flashcard${if (dueCards > 1) "s" else ""} Today"
+            else -> "Keep Your Study Momentum Going!"
+        }
+        val tasks = buildList {
+            if (!dailyDone) add("Finish your Daily Quest to protect your ${streak}d streak")
+            if (dueTopics > 0) add("revive $dueTopics weak topic${if (dueTopics > 1) "s" else ""}")
+            if (dueCards > 0) add("flip $dueCards flashcard${if (dueCards > 1) "s" else ""}")
+            if (challenges > 0) add("accept $challenges friend battle${if (challenges > 1) "s" else ""} (±50 XP)")
+        }
+        val body = if (tasks.isEmpty()) {
+            "Great job today! Challenge a friend to a 5-question quiz battle or explore your Skill Tree."
+        } else {
+            "To do today: ${tasks.joinToString(", ")}."
+        }
+        ReminderManager.updateReminderContent(appContext, title, body)
     }
 
     private fun checkQuotaOrNotify(): Boolean {
@@ -196,6 +281,7 @@ class QuestViewModel(
                 .collect { profile ->
                     if (profile != null) {
                         _uiState.update { it.copy(isLoadingProfile = false, profile = profile) }
+                        refreshDailyReminderCopy()
                     }
                 }
         }
@@ -224,6 +310,7 @@ class QuestViewModel(
                 }
                 .collect { list ->
                     _uiState.update { it.copy(topicMasteries = list) }
+                    refreshDailyReminderCopy()
                 }
         }
         viewModelScope.launch {
@@ -266,12 +353,83 @@ class QuestViewModel(
                     _uiState.update { it.copy(leaderboard = list) }
                 }
         }
+        viewModelScope.launch {
+            repository.observeFlashcards()
+                .catch { e ->
+                    val root = unwrapFirestoreError(e) ?: throw e
+                    Log.e(VM_TAG, "Flashcards stream error", root)
+                }
+                .collect { list ->
+                    _uiState.update { it.copy(flashcards = list) }
+                    refreshDailyReminderCopy()
+                }
+        }
+        viewModelScope.launch {
+            repository.observeFriendships()
+                .catch { e ->
+                    val root = unwrapFirestoreError(e) ?: throw e
+                    Log.e(VM_TAG, "Friendships stream error", root)
+                }
+                .collect { list ->
+                    _uiState.update { it.copy(friendships = list) }
+                }
+        }
+        viewModelScope.launch {
+            repository.observeBattles()
+                .catch { e ->
+                    val root = unwrapFirestoreError(e) ?: throw e
+                    Log.e(VM_TAG, "Battles stream error", root)
+                }
+                .collect { list ->
+                    _uiState.update { it.copy(battles = list) }
+                    refreshDailyReminderCopy()
+                    settlePendingBattles(list)
+                }
+        }
+    }
+
+    private fun settlePendingBattles(battles: List<FriendBattle>) {
+        val uid = _uiState.value.myUid.ifBlank { Firebase.auth.currentUser?.uid.orEmpty() }
+        if (uid.isBlank()) return
+        battles.filter { it.status == "COMPLETED" && !it.mySettled(uid) && it.id !in settlingBattleIds }
+            .forEach { battle ->
+                settlingBattleIds.add(battle.id)
+                viewModelScope.launch {
+                    val res = repository.settleCompletedBattle(battle, _uiState.value.profile)
+                    res.onSuccess { delta ->
+                        if (delta > 0L) {
+                            HapticFeedbackHelper.success(appContext)
+                            _uiState.update {
+                                it.copy(bannerMessage = "Battle Won vs ${battle.rivalName(uid)}! +$delta XP")
+                            }
+                        } else if (delta < 0L) {
+                            HapticFeedbackHelper.error(appContext)
+                            _uiState.update {
+                                it.copy(bannerMessage = "Battle Lost vs ${battle.rivalName(uid)} (${delta} XP)")
+                            }
+                        } else if (battle.winnerId == "DRAW") {
+                            _uiState.update {
+                                it.copy(bannerMessage = "Battle Draw vs ${battle.rivalName(uid)} (0 XP)")
+                            }
+                        }
+                    }.onFailure {
+                        settlingBattleIds.remove(battle.id)
+                    }
+                }
+            }
     }
 
     // --- Navigation & Feedback ---
 
     fun openOverlay(overlay: QuestOverlay) {
+        HapticFeedbackHelper.tap(appContext)
         _uiState.update { it.copy(overlay = overlay) }
+    }
+
+    fun openLeaderboardTab(tabIndex: Int) {
+        HapticFeedbackHelper.tap(appContext)
+        QuestOverlay.Leaderboard.pendingTab = tabIndex
+        _uiState.update { it.copy(overlay = QuestOverlay.Leaderboard) }
     }
 
     fun closeOverlay() {
@@ -489,7 +647,7 @@ class QuestViewModel(
                         QuizMode.BOSS_BATTLE -> "Summoning $bossName..."
                         QuizMode.DAILY_QUEST -> "Crafting today's personalized Daily Quest..."
                         QuizMode.MEMORY_REVIVAL -> "Selecting weak concepts for spaced repetition..."
-                        QuizMode.PRACTICE -> "Generating $count grounded questions..."
+                        QuizMode.PRACTICE -> "Crafting $count exam-oriented PDF questions..."
                     },
                     bannerError = null
                 )
@@ -586,6 +744,7 @@ class QuestViewModel(
             _uiState.update { it.copy(isOpeningChest = true, bannerError = null) }
             val res = repository.claimDailyChest(state.profile)
             res.onSuccess { reward ->
+                HapticFeedbackHelper.success(appContext)
                 _uiState.update { it.copy(isOpeningChest = false, chestReward = reward) }
             }.onFailure { err ->
                 _uiState.update {
@@ -604,6 +763,7 @@ class QuestViewModel(
         viewModelScope.launch {
             repository.saveAvatarLoadout(skin, hair, outfit, accessory, background, _uiState.value.profile)
                 .onSuccess {
+                    HapticFeedbackHelper.tap(appContext)
                     _uiState.update { it.copy(bannerMessage = "Avatar appearance saved!") }
                 }
                 .onFailure { e -> _uiState.update { it.copy(bannerError = e.localizedMessage) } }
@@ -614,6 +774,7 @@ class QuestViewModel(
         viewModelScope.launch {
             repository.purchaseCosmetic(item, _uiState.value.profile)
                 .onSuccess {
+                    HapticFeedbackHelper.success(appContext)
                     _uiState.update { it.copy(bannerMessage = "Unlocked ${item.name}!") }
                 }
                 .onFailure { e -> _uiState.update { it.copy(bannerError = e.localizedMessage) } }
@@ -705,7 +866,10 @@ class QuestViewModel(
         viewModelScope.launch {
             repository.setMasterMode(true)
                 .onSuccess {
-                    _uiState.update { it.copy(bannerMessage = "Master Mode unlocked! Unlimited AI access enabled.") }
+                    HapticFeedbackHelper.success(appContext)
+                    _uiState.update {
+                        it.copy(bannerMessage = "Master Mode active! Unlimited AI, 500 hearts/day & 10,000,000 coins unlocked.")
+                    }
                 }
                 .onFailure { err ->
                     _uiState.update { it.copy(bannerError = err.localizedMessage ?: "Could not enable Master Mode.") }
@@ -717,7 +881,10 @@ class QuestViewModel(
         viewModelScope.launch {
             repository.setMasterMode(false)
                 .onSuccess {
-                    _uiState.update { it.copy(bannerMessage = "Master Mode turned off.") }
+                    HapticFeedbackHelper.tap(appContext)
+                    _uiState.update {
+                        it.copy(bannerMessage = "Master Mode turned off. Your normal hearts and coins are restored!")
+                    }
                 }
                 .onFailure { err ->
                     _uiState.update { it.copy(bannerError = err.localizedMessage ?: "Could not update Master Mode.") }
@@ -770,7 +937,7 @@ class QuestViewModel(
         val raw = err.localizedMessage?.trim().orEmpty().ifBlank { fallback }
         val lower = raw.lowercase()
         return if ("app check" in lower || "token is invalid" in lower || "token invalid" in lower) {
-            "$raw Reopen the app preview to refresh the verification token and try again."
+            "$raw Check App Check registration in Firebase Console, or add your personal Gemini API key in Settings → AI Access & Quota."
         } else {
             raw
         }
@@ -781,5 +948,309 @@ class QuestViewModel(
             repository.clearTutorMessages()
                 .onSuccess { _uiState.update { it.copy(bannerMessage = "Kat AI chat cleared.") } }
         }
+    }
+
+    // --- Flashcards ---
+
+    fun generateFlashcards(docId: String, count: Int = 8) {
+        val state = _uiState.value
+        if (state.isGeneratingFlashcards) return
+        val docs = if (docId.isNotBlank()) state.documents.filter { it.id == docId } else state.documents
+        val topics = docs.flatMap { it.selectedTopics }.distinct().take(12)
+        if (docs.isEmpty()) {
+            _uiState.update { it.copy(bannerError = "Upload a study PDF in Library first to generate flashcards!") }
+            return
+        }
+        if (!checkQuotaOrNotify()) return
+        viewModelScope.launch {
+            _uiState.update { it.copy(isGeneratingFlashcards = true, bannerError = null) }
+            val aiRes = aiRepository.generateFlashcards(docs, topics, count)
+            aiRes.onSuccess { cards ->
+                recordQuotaUsageIfNeeded()
+                repository.saveFlashcards(cards)
+                    .onSuccess { savedCount ->
+                        HapticFeedbackHelper.success(appContext)
+                        _uiState.update {
+                            it.copy(
+                                isGeneratingFlashcards = false,
+                                bannerMessage = "Created $savedCount exam flashcards!"
+                            )
+                        }
+                    }
+                    .onFailure { err ->
+                        _uiState.update {
+                            it.copy(isGeneratingFlashcards = false, bannerError = err.localizedMessage)
+                        }
+                    }
+            }.onFailure { err ->
+                _uiState.update {
+                    it.copy(
+                        isGeneratingFlashcards = false,
+                        bannerError = formatAiError(err, "Failed to generate flashcards.")
+                    )
+                }
+            }
+        }
+    }
+
+    fun markFlashcard(card: Flashcard, mastered: Boolean) {
+        if (mastered) HapticFeedbackHelper.success(appContext) else HapticFeedbackHelper.tap(appContext)
+        viewModelScope.launch {
+            repository.updateFlashcardMastery(card.id, mastered, card.reviewCount + 1L)
+                .onFailure { err -> _uiState.update { it.copy(bannerError = err.localizedMessage) } }
+        }
+    }
+
+    fun deleteFlashcard(cardId: String) {
+        HapticFeedbackHelper.tap(appContext)
+        viewModelScope.launch {
+            repository.deleteFlashcard(cardId)
+                .onFailure { err -> _uiState.update { it.copy(bannerError = err.localizedMessage) } }
+        }
+    }
+
+    // --- Friends ---
+
+    fun sendFriendRequest(entry: LeaderboardEntry) {
+        HapticFeedbackHelper.tap(appContext)
+        viewModelScope.launch {
+            repository.sendFriendRequest(_uiState.value.profile, entry)
+                .onSuccess {
+                    HapticFeedbackHelper.success(appContext)
+                    _uiState.update { it.copy(bannerMessage = "Friend request sent to ${entry.displayName}!") }
+                }
+                .onFailure { err -> _uiState.update { it.copy(bannerError = err.localizedMessage) } }
+        }
+    }
+
+    fun acceptFriendRequest(friendship: Friendship) {
+        viewModelScope.launch {
+            repository.acceptFriendRequest(friendship.id)
+                .onSuccess {
+                    HapticFeedbackHelper.success(appContext)
+                    _uiState.update { it.copy(bannerMessage = "You and ${friendship.requesterName} are now friends!") }
+                }
+                .onFailure { err -> _uiState.update { it.copy(bannerError = err.localizedMessage) } }
+        }
+    }
+
+    fun removeFriendship(friendship: Friendship) {
+        HapticFeedbackHelper.tap(appContext)
+        viewModelScope.launch {
+            repository.removeFriendship(friendship.id)
+                .onSuccess { _uiState.update { it.copy(bannerMessage = "Friend connection removed.") } }
+                .onFailure { err -> _uiState.update { it.copy(bannerError = err.localizedMessage) } }
+        }
+    }
+
+    // --- 1v1 Timed Friend Battles (5 Qs · ±50 XP) ---
+
+    fun challengeFriendToBattle(
+        friendUid: String,
+        friendName: String,
+        friendOutfit: String,
+        friendAccessory: String,
+        friendBackground: String,
+        docId: String = ""
+    ) {
+        val state = _uiState.value
+        if (state.isCreatingBattle) return
+        val docs = if (docId.isNotBlank()) state.documents.filter { it.id == docId } else state.documents
+        if (docs.isEmpty()) {
+            _uiState.update {
+                it.copy(bannerError = "Upload a study PDF in Library first to challenge $friendName to a battle!")
+            }
+            return
+        }
+        if (!checkQuotaOrNotify()) return
+        val docLabel = if (docId.isNotBlank()) docs.firstOrNull()?.title.orEmpty() else "Mixed Study Deck"
+        viewModelScope.launch {
+            _uiState.update { it.copy(isCreatingBattle = true, bannerError = null) }
+            val selectedTopics = docs.flatMap { it.selectedTopics }.distinct().take(10)
+            val qRes = aiRepository.generateBattleQuestions(
+                documents = docs,
+                selectedTopics = selectedTopics
+            )
+            qRes.onSuccess { questions ->
+                recordQuotaUsageIfNeeded()
+                val studyGuide = aiRepository.generateBattleStudyGuide(
+                    documents = docs,
+                    selectedTopics = selectedTopics
+                ).getOrDefault("")
+                repository.createBattleChallenge(
+                    myProfile = state.profile,
+                    friendUid = friendUid,
+                    friendName = friendName,
+                    friendOutfit = friendOutfit,
+                    friendAccessory = friendAccessory,
+                    friendBackground = friendBackground,
+                    docTitle = docLabel,
+                    studyDocId = docId,
+                    studyGuide = studyGuide,
+                    questions = questions
+                ).onSuccess { battleId ->
+                    HapticFeedbackHelper.success(appContext)
+                    _uiState.update {
+                        it.copy(
+                            isCreatingBattle = false,
+                            bannerMessage = "Battle lobby created! Learn with Kat AI or skip & ready up.",
+                            overlay = QuestOverlay.FriendBattleOverlay(battleId)
+                        )
+                    }
+                }.onFailure { err ->
+                    _uiState.update {
+                        it.copy(
+                            isCreatingBattle = false,
+                            bannerError = err.localizedMessage ?: "Could not create battle."
+                        )
+                    }
+                }
+            }.onFailure { err ->
+                _uiState.update {
+                    it.copy(
+                        isCreatingBattle = false,
+                        bannerError = formatAiError(err, "Could not prepare 5 battle questions.")
+                    )
+                }
+            }
+        }
+    }
+
+    fun generateBattleGuideIfMissing(battle: FriendBattle, onDone: (Boolean) -> Unit) {
+        val state = _uiState.value
+        val docs = if (battle.studyDocId.isNotBlank()) {
+            state.documents.filter { it.id == battle.studyDocId }
+        } else state.documents
+        val topics = if (docs.isNotEmpty()) {
+            docs.flatMap { it.selectedTopics }.distinct().take(10)
+        } else {
+            battle.parsedQuestions().map { it.topic }.distinct()
+        }
+        viewModelScope.launch {
+            val res = aiRepository.generateBattleStudyGuide(docs, topics)
+            res.onSuccess { guide ->
+                repository.saveBattleStudyGuide(battle.id, guide)
+                onDone(true)
+            }.onFailure { err ->
+                _uiState.update { it.copy(bannerError = formatAiError(err, "Could not load Kat AI guide.")) }
+                onDone(false)
+            }
+        }
+    }
+
+    fun askKatAiAboutBattle(
+        battle: FriendBattle,
+        question: String,
+        onResult: (Result<String>) -> Unit
+    ) {
+        val clean = question.trim()
+        if (clean.isBlank()) return
+        val localDoc = if (battle.studyDocId.isNotBlank()) {
+            _uiState.value.documents.firstOrNull { it.id == battle.studyDocId }
+        } else null
+        val contextDocs = if (localDoc != null) {
+            listOf(localDoc)
+        } else if (battle.studyGuide.isNotBlank()) {
+            listOf(
+                StudyDocument(
+                    id = "battle_guide_${battle.id}",
+                    title = battle.docTitle.ifBlank { "Battle Study Notes" },
+                    extractedText = battle.studyGuide
+                )
+            )
+        } else {
+            emptyList()
+        }
+        viewModelScope.launch {
+            val res = aiRepository.streamTutorReply(
+                userMessage = clean,
+                historyMessages = emptyList(),
+                contextDocs = contextDocs,
+                onChunk = {}
+            )
+            onResult(res)
+        }
+    }
+
+    fun setBattleStudyChoice(battleId: String, choice: String) {
+        HapticFeedbackHelper.tap(appContext)
+        viewModelScope.launch {
+            repository.setBattleStudyChoice(battleId, choice)
+        }
+    }
+
+    fun setBattleReady(battleId: String, ready: Boolean, studyChoice: String) {
+        HapticFeedbackHelper.tap(appContext)
+        viewModelScope.launch {
+            repository.setBattleReady(battleId, ready, studyChoice)
+                .onSuccess { bothStarted ->
+                    if (bothStarted) {
+                        HapticFeedbackHelper.success(appContext)
+                        _uiState.update { it.copy(bannerMessage = "Both players ready — battle started!") }
+                    }
+                }
+                .onFailure { err ->
+                    _uiState.update { it.copy(bannerError = err.localizedMessage) }
+                }
+        }
+    }
+
+    fun acceptAndOpenBattle(battle: FriendBattle) {
+        HapticFeedbackHelper.tap(appContext)
+        _uiState.update { it.copy(overlay = QuestOverlay.FriendBattleOverlay(battle.id)) }
+    }
+
+    fun declineBattle(battle: FriendBattle) {
+        HapticFeedbackHelper.tap(appContext)
+        viewModelScope.launch {
+            repository.declineBattle(battle.id)
+                .onSuccess { _uiState.update { it.copy(bannerMessage = "Battle declined.") } }
+                .onFailure { err -> _uiState.update { it.copy(bannerError = err.localizedMessage) } }
+        }
+    }
+
+    fun submitBattleAnswers(battleId: String, answers: List<BattleAnswerEntry>) {
+        viewModelScope.launch {
+            repository.submitBattleResult(battleId, answers)
+                .onSuccess {
+                    HapticFeedbackHelper.success(appContext)
+                }
+                .onFailure { err ->
+                    _uiState.update { it.copy(bannerError = err.localizedMessage ?: "Could not submit battle results.") }
+                }
+        }
+    }
+
+    // --- Device Reminders & Haptics ---
+
+    fun setHapticsEnabled(enabled: Boolean) {
+        HapticFeedbackHelper.setEnabled(appContext, enabled)
+        _uiState.update { it.copy(hapticsEnabled = enabled) }
+        if (enabled) HapticFeedbackHelper.tap(appContext)
+    }
+
+    fun setDailyReminder(enabled: Boolean, hour: Int = _uiState.value.reminderHour, minute: Int = _uiState.value.reminderMinute) {
+        refreshDailyReminderCopy()
+        ReminderManager.setReminder(appContext, enabled, hour, minute)
+        _uiState.update {
+            it.copy(
+                reminderEnabled = enabled,
+                reminderHour = hour.coerceIn(0, 23),
+                reminderMinute = minute.coerceIn(0, 59),
+                bannerMessage = if (enabled) {
+                    "Daily reminder set for ${ReminderManager.formatTime(hour, minute)}."
+                } else {
+                    "Daily reminders turned off."
+                }
+            )
+        }
+        HapticFeedbackHelper.tap(appContext)
+    }
+
+    fun sendTestReminder() {
+        refreshDailyReminderCopy()
+        ReminderManager.showReminderNotification(appContext)
+        HapticFeedbackHelper.tap(appContext)
+        _uiState.update { it.copy(bannerMessage = "Test notification sent!") }
     }
 }

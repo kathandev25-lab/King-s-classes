@@ -1,7 +1,14 @@
 package com.example.ui.screens
 
+import android.Manifest
+import android.app.TimePickerDialog
 import android.content.Intent
+import android.content.pm.PackageManager
+import android.os.Build
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.core.content.ContextCompat
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -39,11 +46,14 @@ import androidx.compose.material.icons.rounded.Key
 import androidx.compose.material.icons.rounded.Leaderboard
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.MonetizationOn
+import androidx.compose.material.icons.rounded.Notifications
 import androidx.compose.material.icons.rounded.Palette
 import androidx.compose.material.icons.rounded.Psychology
 import androidx.compose.material.icons.rounded.QueryStats
+import androidx.compose.material.icons.rounded.Schedule
 import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.Shield
+import androidx.compose.material.icons.rounded.Vibration
 import androidx.compose.material.icons.rounded.Visibility
 import androidx.compose.material.icons.rounded.VisibilityOff
 import androidx.compose.material3.Button
@@ -83,6 +93,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.ui.unit.dp
 import com.example.R
+import com.example.core.ReminderManager
 import com.example.data.AvatarCosmetic
 import com.example.data.ChestReward
 import com.example.data.CosmeticSlot
@@ -106,6 +117,9 @@ fun ProfileScreen(
     onBuyExtraCall: () -> Unit,
     onUnlockMasterMode: (String) -> Unit,
     onDisableMasterMode: () -> Unit,
+    onToggleHaptics: (Boolean) -> Unit,
+    onSetDailyReminder: (enabled: Boolean, hour: Int, minute: Int) -> Unit,
+    onSendTestReminder: () -> Unit,
     onSignOut: () -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -116,6 +130,15 @@ fun ProfileScreen(
     var showApiKey by remember { mutableStateOf(false) }
     var masterPasswordInput by remember { mutableStateOf("") }
     var showMasterPassword by remember { mutableStateOf(false) }
+    val notificationPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        if (granted) {
+            onSetDailyReminder(true, state.reminderHour, state.reminderMinute)
+        } else {
+            onSetDailyReminder(false, state.reminderHour, state.reminderMinute)
+        }
+    }
 
     LazyColumn(
         modifier = modifier.fillMaxSize(),
@@ -308,7 +331,7 @@ fun ProfileScreen(
 
                     Text(
                         text = when {
-                            p.isMasterMode -> "Master Mode is active. You have unlimited Gemini 3.5 Flash-Lite access."
+                            p.isMasterMode -> "Master Mode active: Unlimited AI · 500 hearts/day · 10M coins (restores on exit)."
                             state.hasPersonalApiKey -> "Using your personal Gemini API key (${state.personalApiKeyMasked}). King's Classes daily limits don't apply."
                             else -> "Model: Gemini 3.5 Flash-Lite · Resets daily at midnight Pacific Time (PT)."
                         },
@@ -414,11 +437,18 @@ fun ProfileScreen(
                                 horizontalArrangement = Arrangement.SpaceBetween,
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
-                                Text(
-                                    "Master Mode Active · Unlimited",
-                                    style = MaterialTheme.typography.titleSmall,
-                                    color = MaterialTheme.colorScheme.onTertiaryContainer
-                                )
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        "Master Mode Active",
+                                        style = MaterialTheme.typography.titleSmall,
+                                        color = MaterialTheme.colorScheme.onTertiaryContainer
+                                    )
+                                    Text(
+                                        "Unlimited AI · 500 hearts/day · 10M coins",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onTertiaryContainer.copy(alpha = 0.8f)
+                                    )
+                                }
                                 OutlinedButton(
                                     onClick = onDisableMasterMode,
                                     shape = RoundedCornerShape(10.dp),
@@ -459,6 +489,128 @@ fun ProfileScreen(
                                 modifier = Modifier.height(52.dp).testTag("unlock_master_button")
                             ) { Text("Unlock") }
                         }
+                    }
+                }
+            }
+        }
+
+        // Reminders & Haptic Feedback Card
+        item {
+            Surface(
+                color = MaterialTheme.colorScheme.surface,
+                shape = RoundedCornerShape(22.dp),
+                tonalElevation = 1.dp,
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(
+                    modifier = Modifier.padding(18.dp),
+                    verticalArrangement = Arrangement.spacedBy(14.dp)
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Icon(Icons.Rounded.Notifications, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                        Text("Reminders & Feedback", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+                    }
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text("Daily Study Reminder", style = MaterialTheme.typography.titleSmall)
+                            Text(
+                                "Reminds you what to do each day (Quest, Memory Revival & flashcards).",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        Switch(
+                            checked = state.reminderEnabled,
+                            onCheckedChange = { wantOn ->
+                                if (wantOn && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                                    val granted = ContextCompat.checkSelfPermission(
+                                        context,
+                                        Manifest.permission.POST_NOTIFICATIONS
+                                    ) == PackageManager.PERMISSION_GRANTED
+                                    if (granted) {
+                                        onSetDailyReminder(true, state.reminderHour, state.reminderMinute)
+                                    } else {
+                                        notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                                    }
+                                } else {
+                                    onSetDailyReminder(wantOn, state.reminderHour, state.reminderMinute)
+                                }
+                            },
+                            modifier = Modifier.testTag("daily_reminder_switch")
+                        )
+                    }
+
+                    if (state.reminderEnabled) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            OutlinedButton(
+                                onClick = {
+                                    TimePickerDialog(
+                                        context,
+                                        { _, h, m -> onSetDailyReminder(true, h, m) },
+                                        state.reminderHour,
+                                        state.reminderMinute,
+                                        false
+                                    ).show()
+                                },
+                                shape = RoundedCornerShape(12.dp),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height(48.dp)
+                                    .testTag("reminder_time_button")
+                            ) {
+                                Icon(Icons.Rounded.Schedule, contentDescription = null, modifier = Modifier.size(18.dp))
+                                Spacer(Modifier.width(6.dp))
+                                Text(ReminderManager.formatTime(state.reminderHour, state.reminderMinute))
+                            }
+                            OutlinedButton(
+                                onClick = onSendTestReminder,
+                                shape = RoundedCornerShape(12.dp),
+                                modifier = Modifier
+                                    .height(48.dp)
+                                    .testTag("test_reminder_button")
+                            ) {
+                                Text("Test")
+                            }
+                        }
+                    }
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Row(
+                            modifier = Modifier.weight(1f),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Icon(Icons.Rounded.Vibration, contentDescription = null, tint = MaterialTheme.colorScheme.secondary, modifier = Modifier.size(20.dp))
+                            Column {
+                                Text("Subtle Vibrations", style = MaterialTheme.typography.titleSmall)
+                                Text(
+                                    "Light touch feedback for taps, flips, and answers.",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
+                        Switch(
+                            checked = state.hapticsEnabled,
+                            onCheckedChange = onToggleHaptics,
+                            modifier = Modifier.testTag("haptics_switch")
+                        )
                     }
                 }
             }
@@ -541,7 +693,7 @@ fun AvatarStudioOverlay(
                 actions = {
                     Row(modifier = Modifier.padding(end = 16.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                         Icon(Icons.Rounded.MonetizationOn, contentDescription = null, tint = MaterialTheme.colorScheme.tertiary, modifier = Modifier.size(18.dp))
-                        Text("${p.coins}", style = MaterialTheme.typography.labelLarge)
+                        Text(GameCatalog.formatCompactCoins(p.coins), style = MaterialTheme.typography.labelLarge)
                     }
                 }
             )
@@ -770,54 +922,6 @@ fun StatsOverlay(state: QuestUiState, onClose: () -> Unit) {
                             modifier = Modifier.fillMaxWidth().height(8.dp).clip(RoundedCornerShape(999.dp))
                         )
                         Text("${m.stage} · ${m.correctCount}/${m.attempts} correct", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    }
-                }
-            }
-        }
-    }
-}
-
-@OptIn(ExperimentalMaterial3Api::class)
-@Composable
-fun LeaderboardOverlay(state: QuestUiState, onClose: () -> Unit) {
-    BackHandler(onBack = onClose)
-    Scaffold(
-        topBar = {
-            TopAppBar(
-                title = { Text("Weekly Leaderboard") },
-                navigationIcon = { IconButton(onClick = onClose) { Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Back") } }
-            )
-        }
-    ) { padding ->
-        if (state.leaderboard.isEmpty()) {
-            Column(
-                modifier = Modifier.fillMaxSize().padding(padding).padding(24.dp),
-                verticalArrangement = Arrangement.Center,
-                horizontalAlignment = Alignment.CenterHorizontally
-            ) {
-                Icon(Icons.Rounded.Leaderboard, contentDescription = null, modifier = Modifier.size(56.dp), tint = MaterialTheme.colorScheme.primary)
-                Spacer(Modifier.height(10.dp))
-                Text("Be the first scholar on the board!", style = MaterialTheme.typography.titleLarge)
-                Text(
-                    "Enable \"Public Weekly Leaderboard\" in Profile Settings to share your XP rank.",
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    textAlign = TextAlign.Center
-                )
-            }
-        } else {
-            LazyColumn(modifier = Modifier.fillMaxSize().padding(padding), contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                items(state.leaderboard.mapIndexed { i, e -> i + 1 to e }, key = { it.second.userId }) { (rank, entry) ->
-                    Surface(color = MaterialTheme.colorScheme.surface, shape = RoundedCornerShape(18.dp), modifier = Modifier.fillMaxWidth()) {
-                        Row(modifier = Modifier.padding(14.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                            Text("#$rank", style = MaterialTheme.typography.titleLarge, color = if (rank <= 3) MaterialTheme.colorScheme.tertiary else MaterialTheme.colorScheme.onSurfaceVariant)
-                            QuestAvatar(outfitId = entry.equippedOutfit, accessoryId = entry.equippedAccessory, backgroundId = entry.equippedBackground, size = 44.dp)
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(entry.displayName, style = MaterialTheme.typography.titleSmall)
-                                Text("Lv.${entry.level} · ${entry.currentStreak}d streak", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                            }
-                            Text("${entry.weeklyXp} XP", style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.primary)
-                        }
                     }
                 }
             }

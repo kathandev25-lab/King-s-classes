@@ -26,40 +26,40 @@ service cloud.firestore {
     // --- Validation Helpers ---
     function isValidUserProfile(data, userId) {
       return data.userId == userId &&
-        isStringBounded(data.displayName, 1, 60) &&
-        (!('photoUrl' in data) || isStringBounded(data.photoUrl, 0, 500)) &&
+        data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 60 &&
+        data.get('photoUrl', '') is string && data.get('photoUrl', '').size() <= 500 &&
         data.totalXp is int && data.totalXp >= 0 && data.totalXp <= 10000000 &&
         data.level is int && data.level >= 1 && data.level <= 200 &&
-        (!('coins' in data) || (data.coins is int && data.coins >= 0 && data.coins <= 10000000)) &&
-        (!('currentStreak' in data) || (data.currentStreak is int && data.currentStreak >= 0 && data.currentStreak <= 5000)) &&
-        (!('longestStreak' in data) || (data.longestStreak is int && data.longestStreak >= 0 && data.longestStreak <= 5000)) &&
-        (!('lastStudyDate' in data) || isStringBounded(data.lastStudyDate, 0, 20)) &&
-        data.hearts is int && data.hearts >= 0 && data.hearts <= 5 &&
-        (!('lastHeartRefillAt' in data) || isValidTimestamp(data.lastHeartRefillAt)) &&
-        (!('dailyQuestDate' in data) || isStringBounded(data.dailyQuestDate, 0, 20)) &&
-        (!('dailyQuestDone' in data) || data.dailyQuestDone is bool) &&
-        (!('dailyChestClaimedDate' in data) || isStringBounded(data.dailyChestClaimedDate, 0, 20)) &&
-        (!('dailyQuestionCount' in data) || (data.dailyQuestionCount is int && data.dailyQuestionCount >= 3 && data.dailyQuestionCount <= 20)) &&
-        (!('difficultyPref' in data) || data.difficultyPref in ['EASY', 'MEDIUM', 'HARD', 'EXPERT']) &&
-        (!('darkModePref' in data) || data.darkModePref in ['SYSTEM', 'LIGHT', 'DARK']) &&
-        (!('profilePublic' in data) || data.profilePublic is bool) &&
-        (!('aiCallsToday' in data) || (data.aiCallsToday is int && data.aiCallsToday >= 0 && data.aiCallsToday <= 100000)) &&
-        (!('aiCallsDateKey' in data) || isStringBounded(data.aiCallsDateKey, 0, 20)) &&
-        (!('extraCallPurchasedDateKey' in data) || isStringBounded(data.extraCallPurchasedDateKey, 0, 20)) &&
-        (!('isMasterMode' in data) || data.isMasterMode is bool) &&
-        (!('totalQuizzesCompleted' in data) || (data.totalQuizzesCompleted is int && data.totalQuizzesCompleted >= 0)) &&
-        (!('totalQuestionsAnswered' in data) || (data.totalQuestionsAnswered is int && data.totalQuestionsAnswered >= 0)) &&
-        (!('totalCorrectAnswers' in data) || (data.totalCorrectAnswers is int && data.totalCorrectAnswers >= 0)) &&
-        (!('totalLearningSeconds' in data) || (data.totalLearningSeconds is int && data.totalLearningSeconds >= 0)) &&
-        (!('bossesDefeated' in data) || (data.bossesDefeated is int && data.bossesDefeated >= 0)) &&
+        data.get('coins', 0) is int && data.get('coins', 0) >= 0 && data.get('coins', 0) <= 10000000 &&
+        data.get('currentStreak', 0) is int && data.get('currentStreak', 0) >= 0 &&
+        data.get('longestStreak', 0) is int && data.get('longestStreak', 0) >= 0 &&
+        data.get('lastStudyDate', '') is string && data.get('lastStudyDate', '').size() <= 20 &&
+        data.hearts is int && data.hearts >= 0 &&
+          ((data.get('isMasterMode', false) == false && data.hearts <= 5) ||
+            (data.get('isMasterMode', false) == true && data.hearts <= 500)) &&
+        data.get('isMasterMode', false) is bool &&
+        data.get('savedNormalHearts', 0) is int && data.get('savedNormalHearts', 0) >= 0 && data.get('savedNormalHearts', 0) <= 5 &&
+        data.get('savedNormalCoins', 0) is int && data.get('savedNormalCoins', 0) >= 0 && data.get('savedNormalCoins', 0) <= 10000000 &&
+        data.get('masterHeartsDateKey', '') is string && data.get('masterHeartsDateKey', '').size() <= 20 &&
+        data.get('dailyQuestDate', '') is string && data.get('dailyQuestDate', '').size() <= 20 &&
+        data.get('dailyQuestDone', false) is bool &&
+        data.get('dailyChestClaimedDate', '') is string && data.get('dailyChestClaimedDate', '').size() <= 20 &&
+        data.get('dailyQuestionCount', 5) is int && data.get('dailyQuestionCount', 5) >= 3 && data.get('dailyQuestionCount', 5) <= 20 &&
+        data.get('difficultyPref', 'MEDIUM') in ['EASY', 'MEDIUM', 'HARD', 'EXPERT'] &&
+        data.get('darkModePref', 'SYSTEM') in ['SYSTEM', 'LIGHT', 'DARK'] &&
+        data.get('profilePublic', true) is bool &&
+        data.get('aiCallsToday', 0) is int && data.get('aiCallsToday', 0) >= 0 && data.get('aiCallsToday', 0) <= 100000 &&
+        data.get('aiCallsDateKey', '') is string && data.get('aiCallsDateKey', '').size() <= 20 &&
+        data.get('extraCallPurchasedDateKey', '') is string && data.get('extraCallPurchasedDateKey', '').size() <= 20 &&
+        data.get('totalQuizzesCompleted', 0) is int && data.get('totalQuizzesCompleted', 0) >= 0 &&
+        data.get('totalQuestionsAnswered', 0) is int && data.get('totalQuestionsAnswered', 0) >= 0 &&
+        data.get('totalCorrectAnswers', 0) is int && data.get('totalCorrectAnswers', 0) >= 0 &&
+        data.get('totalLearningSeconds', 0) is int && data.get('totalLearningSeconds', 0) >= 0 &&
+        data.get('bossesDefeated', 0) is int && data.get('bossesDefeated', 0) >= 0 &&
         (!('unlockedAchievements' in data) || isStringListBounded(data.unlockedAchievements, 50)) &&
-        (!('equippedSkin' in data) || isStringBounded(data.equippedSkin, 0, 40)) &&
-        (!('equippedHair' in data) || isStringBounded(data.equippedHair, 0, 40)) &&
-        (!('equippedOutfit' in data) || isStringBounded(data.equippedOutfit, 0, 40)) &&
-        (!('equippedAccessory' in data) || isStringBounded(data.equippedAccessory, 0, 40)) &&
-        (!('equippedBackground' in data) || isStringBounded(data.equippedBackground, 0, 40)) &&
         (!('ownedCosmetics' in data) || isStringListBounded(data.ownedCosmetics, 100)) &&
         (!('streakHistory' in data) || isStringListBounded(data.streakHistory, 366)) &&
+        (!('lastHeartRefillAt' in data) || isValidTimestamp(data.lastHeartRefillAt)) &&
         isValidTimestamp(data.createdAt) &&
         isValidTimestamp(data.updatedAt);
     }
@@ -157,6 +157,79 @@ service cloud.firestore {
         isValidTimestamp(data.updatedAt);
     }
 
+    function isValidFlashcard(data, userId) {
+      return data.userId == userId &&
+        (!('documentId' in data) || isStringBounded(data.documentId, 0, 128)) &&
+        (!('docTitle' in data) || isStringBounded(data.docTitle, 0, 140)) &&
+        (!('topic' in data) || isStringBounded(data.topic, 0, 120)) &&
+        isStringBounded(data.front, 1, 600) &&
+        isStringBounded(data.back, 1, 1500) &&
+        (!('hint' in data) || isStringBounded(data.hint, 0, 400)) &&
+        (!('mastered' in data) || data.mastered is bool) &&
+        (!('reviewCount' in data) || (data.reviewCount is int && data.reviewCount >= 0 && data.reviewCount <= 100000)) &&
+        isValidTimestamp(data.createdAt) &&
+        isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidFriendship(data) {
+      return data.userIds is list && data.userIds.size() == 2 &&
+        data.requesterId is string && data.recipientId is string &&
+        data.requesterId != data.recipientId &&
+        (data.requesterId in data.userIds) && (data.recipientId in data.userIds) &&
+        isStringBounded(data.requesterName, 1, 60) &&
+        isStringBounded(data.recipientName, 1, 60) &&
+        (!('requesterOutfit' in data) || isStringBounded(data.requesterOutfit, 0, 40)) &&
+        (!('requesterAccessory' in data) || isStringBounded(data.requesterAccessory, 0, 40)) &&
+        (!('requesterBackground' in data) || isStringBounded(data.requesterBackground, 0, 40)) &&
+        (!('requesterLevel' in data) || (data.requesterLevel is int && data.requesterLevel >= 1 && data.requesterLevel <= 200)) &&
+        (!('recipientOutfit' in data) || isStringBounded(data.recipientOutfit, 0, 40)) &&
+        (!('recipientAccessory' in data) || isStringBounded(data.recipientAccessory, 0, 40)) &&
+        (!('recipientBackground' in data) || isStringBounded(data.recipientBackground, 0, 40)) &&
+        (!('recipientLevel' in data) || (data.recipientLevel is int && data.recipientLevel >= 1 && data.recipientLevel <= 200)) &&
+        data.status in ['PENDING', 'ACCEPTED'] &&
+        isValidTimestamp(data.createdAt) &&
+        isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidBattle(data) {
+      return data.participantIds is list && data.participantIds.size() == 2 &&
+        data.challengerId is string && data.opponentId is string &&
+        data.challengerId != data.opponentId &&
+        (data.challengerId in data.participantIds) && (data.opponentId in data.participantIds) &&
+        isStringBounded(data.challengerName, 1, 60) &&
+        isStringBounded(data.opponentName, 1, 60) &&
+        (!('challengerOutfit' in data) || isStringBounded(data.challengerOutfit, 0, 40)) &&
+        (!('challengerAccessory' in data) || isStringBounded(data.challengerAccessory, 0, 40)) &&
+        (!('challengerBackground' in data) || isStringBounded(data.challengerBackground, 0, 40)) &&
+        (!('opponentOutfit' in data) || isStringBounded(data.opponentOutfit, 0, 40)) &&
+        (!('opponentAccessory' in data) || isStringBounded(data.opponentAccessory, 0, 40)) &&
+        (!('opponentBackground' in data) || isStringBounded(data.opponentBackground, 0, 40)) &&
+        (!('docTitle' in data) || isStringBounded(data.docTitle, 0, 140)) &&
+        (!('studyDocId' in data) || isStringBounded(data.studyDocId, 0, 128)) &&
+        (!('studyGuide' in data) || isStringBounded(data.studyGuide, 0, 6000)) &&
+        data.status in ['LOBBY', 'CHALLENGED', 'IN_PROGRESS', 'COMPLETED', 'DECLINED'] &&
+        (!('challengerReady' in data) || data.challengerReady is bool) &&
+        (!('opponentReady' in data) || data.opponentReady is bool) &&
+        (!('challengerStudyChoice' in data) || data.challengerStudyChoice in ['PENDING', 'LEARN', 'SKIP']) &&
+        (!('opponentStudyChoice' in data) || data.opponentStudyChoice in ['PENDING', 'LEARN', 'SKIP']) &&
+        data.questions is list && data.questions.size() == 5 &&
+        (!('challengerAnswers' in data) || (data.challengerAnswers is list && data.challengerAnswers.size() <= 5)) &&
+        (!('opponentAnswers' in data) || (data.opponentAnswers is list && data.opponentAnswers.size() <= 5)) &&
+        data.challengerScore is int && data.challengerScore >= 0 && data.challengerScore <= 5 &&
+        data.opponentScore is int && data.opponentScore >= 0 && data.opponentScore <= 5 &&
+        (!('challengerPoints' in data) || (data.challengerPoints is int && data.challengerPoints >= 0 && data.challengerPoints <= 50)) &&
+        (!('opponentPoints' in data) || (data.opponentPoints is int && data.opponentPoints >= 0 && data.opponentPoints <= 50)) &&
+        data.challengerTotalTimeMs is int && data.challengerTotalTimeMs >= 0 && data.challengerTotalTimeMs <= 600000 &&
+        data.opponentTotalTimeMs is int && data.opponentTotalTimeMs >= 0 && data.opponentTotalTimeMs <= 600000 &&
+        data.challengerFinished is bool && data.opponentFinished is bool &&
+        data.challengerSettled is bool && data.opponentSettled is bool &&
+        (!('winnerId' in data) || isStringBounded(data.winnerId, 0, 128)) &&
+        (!('loserId' in data) || isStringBounded(data.loserId, 0, 128)) &&
+        data.xpStake is int && data.xpStake == 50 &&
+        isValidTimestamp(data.createdAt) &&
+        isValidTimestamp(data.updatedAt);
+    }
+
     // --- User Profile ---
     match /users/{userId} {
       allow get: if isValidId(userId) && isOwner(userId);
@@ -170,7 +243,9 @@ service cloud.firestore {
           'currentStreak', 'longestStreak', 'lastStudyDate', 'hearts', 'lastHeartRefillAt',
           'dailyQuestDate', 'dailyQuestDone', 'dailyChestClaimedDate', 'dailyQuestionCount',
           'difficultyPref', 'darkModePref', 'profilePublic', 'aiCallsToday', 'aiCallsDateKey',
-          'extraCallPurchasedDateKey', 'isMasterMode', 'totalQuizzesCompleted',
+          'extraCallPurchasedDateKey', 'isMasterMode',
+          'savedNormalHearts', 'savedNormalCoins', 'masterHeartsDateKey',
+          'totalQuizzesCompleted',
           'totalQuestionsAnswered', 'totalCorrectAnswers', 'totalLearningSeconds',
           'bossesDefeated', 'unlockedAchievements', 'equippedSkin', 'equippedHair',
           'equippedOutfit', 'equippedAccessory', 'equippedBackground', 'ownedCosmetics',
@@ -188,7 +263,9 @@ service cloud.firestore {
           'currentStreak', 'longestStreak', 'lastStudyDate', 'hearts', 'lastHeartRefillAt',
           'dailyQuestDate', 'dailyQuestDone', 'dailyChestClaimedDate', 'dailyQuestionCount',
           'difficultyPref', 'darkModePref', 'profilePublic', 'aiCallsToday', 'aiCallsDateKey',
-          'extraCallPurchasedDateKey', 'isMasterMode', 'totalQuizzesCompleted',
+          'extraCallPurchasedDateKey', 'isMasterMode',
+          'savedNormalHearts', 'savedNormalCoins', 'masterHeartsDateKey',
+          'totalQuizzesCompleted',
           'totalQuestionsAnswered', 'totalCorrectAnswers', 'totalLearningSeconds',
           'bossesDefeated', 'unlockedAchievements', 'equippedSkin', 'equippedHair',
           'equippedOutfit', 'equippedAccessory', 'equippedBackground', 'ownedCosmetics',
@@ -307,6 +384,27 @@ service cloud.firestore {
         allow update: if false;
         allow delete: if isValidId(userId) && isValidId(msgId) && isOwner(userId);
       }
+
+      // --- Flashcards ---
+      match /flashcards/{cardId} {
+        allow get: if isValidId(userId) && isValidId(cardId) && isOwner(userId);
+        allow list: if isOwner(userId);
+        allow create: if isValidId(userId) && isValidId(cardId) && isOwner(userId) &&
+          incoming().keys().hasAll(['userId', 'front', 'back', 'createdAt', 'updatedAt']) &&
+          incoming().keys().hasOnly([
+            'userId', 'documentId', 'docTitle', 'topic', 'front', 'back',
+            'hint', 'mastered', 'reviewCount', 'createdAt', 'updatedAt'
+          ]) &&
+          isValidFlashcard(incoming(), userId);
+        allow update: if isValidId(userId) && isValidId(cardId) && isOwner(userId) &&
+          isValidFlashcard(incoming(), userId) &&
+          incoming().userId == existing().userId &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'topic', 'front', 'back', 'hint', 'mastered', 'reviewCount', 'updatedAt'
+          ]);
+        allow delete: if isValidId(userId) && isValidId(cardId) && isOwner(userId);
+      }
     }
 
     // --- Opt-In Public Weekly Leaderboard (Zero PII) ---
@@ -328,6 +426,97 @@ service cloud.firestore {
           'equippedOutfit', 'equippedAccessory', 'equippedBackground', 'updatedAt'
         ]);
       allow delete: if isValidId(userId) && isOwner(userId);
+    }
+
+    // --- Mutual Friendships ---
+    match /friendships/{pairId} {
+      allow get: if isValidId(pairId) && isSignedIn() &&
+        (resource == null || request.auth.uid in existing().userIds);
+      allow list: if isSignedIn() && (request.auth.uid in resource.data.userIds);
+      allow create: if isValidId(pairId) && isSignedIn() &&
+        request.auth.uid == incoming().requesterId &&
+        incoming().status == 'PENDING' &&
+        incoming().keys().hasAll([
+          'userIds', 'requesterId', 'recipientId', 'requesterName', 'recipientName',
+          'status', 'createdAt', 'updatedAt'
+        ]) &&
+        incoming().keys().hasOnly([
+          'userIds', 'requesterId', 'recipientId',
+          'requesterName', 'requesterOutfit', 'requesterAccessory', 'requesterBackground', 'requesterLevel',
+          'recipientName', 'recipientOutfit', 'recipientAccessory', 'recipientBackground', 'recipientLevel',
+          'status', 'createdAt', 'updatedAt'
+        ]) &&
+        isValidFriendship(incoming());
+      allow update: if isValidId(pairId) && isSignedIn() &&
+        request.auth.uid == existing().recipientId &&
+        existing().status == 'PENDING' &&
+        incoming().status == 'ACCEPTED' &&
+        incoming().userIds == existing().userIds &&
+        incoming().requesterId == existing().requesterId &&
+        incoming().recipientId == existing().recipientId &&
+        incoming().createdAt == existing().createdAt &&
+        isValidFriendship(incoming()) &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt']);
+      allow delete: if isValidId(pairId) && isSignedIn() &&
+        (request.auth.uid in existing().userIds);
+    }
+
+    // --- 1v1 Timed Friend Battles (5 questions, ±50 XP) ---
+    match /battles/{battleId} {
+      allow get: if isValidId(battleId) && isSignedIn() &&
+        (resource == null || request.auth.uid in existing().participantIds);
+      allow list: if isSignedIn() && (request.auth.uid in resource.data.participantIds);
+      allow create: if isValidId(battleId) && isSignedIn() &&
+        request.auth.uid == incoming().challengerId &&
+        incoming().status in ['LOBBY', 'CHALLENGED'] &&
+        (!('challengerReady' in incoming()) || incoming().challengerReady == false) &&
+        (!('opponentReady' in incoming()) || incoming().opponentReady == false) &&
+        incoming().challengerFinished == false &&
+        incoming().opponentFinished == false &&
+        incoming().challengerSettled == false &&
+        incoming().opponentSettled == false &&
+        incoming().challengerScore == 0 &&
+        incoming().opponentScore == 0 &&
+        incoming().keys().hasAll([
+          'participantIds', 'challengerId', 'challengerName', 'opponentId', 'opponentName',
+          'status', 'questions', 'challengerScore', 'challengerTotalTimeMs',
+          'challengerFinished', 'challengerSettled', 'opponentScore', 'opponentTotalTimeMs',
+          'opponentFinished', 'opponentSettled', 'xpStake', 'createdAt', 'updatedAt'
+        ]) &&
+        incoming().keys().hasOnly([
+          'participantIds', 'challengerId', 'challengerName',
+          'challengerOutfit', 'challengerAccessory', 'challengerBackground',
+          'opponentId', 'opponentName',
+          'opponentOutfit', 'opponentAccessory', 'opponentBackground',
+          'docTitle', 'studyDocId', 'studyGuide', 'status',
+          'challengerReady', 'opponentReady', 'challengerStudyChoice', 'opponentStudyChoice',
+          'questions', 'challengerAnswers', 'opponentAnswers',
+          'challengerScore', 'challengerPoints', 'challengerTotalTimeMs', 'challengerFinished', 'challengerSettled',
+          'opponentScore', 'opponentPoints', 'opponentTotalTimeMs', 'opponentFinished', 'opponentSettled',
+          'winnerId', 'loserId', 'xpStake', 'createdAt', 'updatedAt'
+        ]) &&
+        isValidBattle(incoming());
+      allow update: if isValidId(battleId) && isSignedIn() &&
+        (request.auth.uid in existing().participantIds) &&
+        incoming().participantIds == existing().participantIds &&
+        incoming().challengerId == existing().challengerId &&
+        incoming().opponentId == existing().opponentId &&
+        incoming().questions == existing().questions &&
+        incoming().xpStake == existing().xpStake &&
+        incoming().createdAt == existing().createdAt &&
+        isValidBattle(incoming()) &&
+        incoming().diff(existing()).affectedKeys().hasOnly([
+          'status', 'studyGuide',
+          'challengerReady', 'opponentReady', 'challengerStudyChoice', 'opponentStudyChoice',
+          'challengerAnswers', 'opponentAnswers',
+          'challengerScore', 'challengerPoints', 'challengerTotalTimeMs', 'challengerFinished', 'challengerSettled',
+          'opponentScore', 'opponentPoints', 'opponentTotalTimeMs', 'opponentFinished', 'opponentSettled',
+          'winnerId', 'loserId', 'updatedAt'
+        ]);
+      allow delete: if isValidId(battleId) && isSignedIn() &&
+        (request.auth.uid in existing().participantIds) &&
+        (existing().status in ['DECLINED', 'COMPLETED'] ||
+          (request.auth.uid == existing().challengerId && existing().status in ['LOBBY', 'CHALLENGED']));
     }
   }
 }

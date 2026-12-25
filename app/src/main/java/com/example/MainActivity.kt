@@ -71,6 +71,7 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
 import com.example.core.AiSettingsStore
+import com.example.core.HapticFeedbackHelper
 import com.example.core.configureAppCheck
 import com.example.core.signOutUser
 import com.example.data.QuestAiRepository
@@ -85,6 +86,8 @@ import com.example.ui.screens.AuthScreen
 import com.example.ui.screens.AvatarStudioOverlay
 import com.example.ui.screens.DailyChestOverlay
 import com.example.ui.screens.DailyQuestScreen
+import com.example.ui.screens.FlashcardsOverlay
+import com.example.ui.screens.FriendBattleScreen
 import com.example.ui.screens.HomeScreen
 import com.example.ui.screens.LeaderboardOverlay
 import com.example.ui.screens.LearnScreen
@@ -261,7 +264,43 @@ private fun QuestLearnAuthenticatedApp(viewModel: QuestViewModel) {
                 }
 
                 QuestOverlay.Leaderboard -> {
-                    LeaderboardOverlay(state = state, onClose = viewModel::closeOverlay)
+                    LeaderboardOverlay(
+                        state = state,
+                        onSendFriendRequest = viewModel::sendFriendRequest,
+                        onAcceptFriendRequest = viewModel::acceptFriendRequest,
+                        onRemoveFriendship = viewModel::removeFriendship,
+                        onChallengeFriend = viewModel::challengeFriendToBattle,
+                        onOpenBattle = viewModel::acceptAndOpenBattle,
+                        onDeclineBattle = viewModel::declineBattle,
+                        onClose = viewModel::closeOverlay
+                    )
+                }
+
+                QuestOverlay.Flashcards -> {
+                    FlashcardsOverlay(
+                        flashcards = state.flashcards,
+                        documents = state.documents,
+                        isGenerating = state.isGeneratingFlashcards,
+                        onGenerate = viewModel::generateFlashcards,
+                        onMarkCard = viewModel::markFlashcard,
+                        onDeleteCard = viewModel::deleteFlashcard,
+                        onClose = viewModel::closeOverlay
+                    )
+                }
+
+                is QuestOverlay.FriendBattleOverlay -> {
+                    val battle = state.battles.firstOrNull { it.id == overlay.battleId }
+                    FriendBattleScreen(
+                        battle = battle,
+                        myProfile = state.profile,
+                        onGenerateGuide = viewModel::generateBattleGuideIfMissing,
+                        onAskKatAi = viewModel::askKatAiAboutBattle,
+                        onSetStudyChoice = viewModel::setBattleStudyChoice,
+                        onSetReady = viewModel::setBattleReady,
+                        onDecline = viewModel::declineBattle,
+                        onSubmitAnswers = viewModel::submitBattleAnswers,
+                        onClose = viewModel::closeOverlay
+                    )
                 }
 
                 QuestOverlay.MemoryRevival -> {
@@ -309,7 +348,10 @@ private fun QuestLearnAuthenticatedApp(viewModel: QuestViewModel) {
                                             val active = selectedTab == idx
                                             NavigationBarItem(
                                                 selected = active,
-                                                onClick = { selectedTab = idx },
+                                                onClick = {
+                                                    if (selectedTab != idx) HapticFeedbackHelper.tap(context)
+                                                    selectedTab = idx
+                                                },
                                                 icon = {
                                                     Icon(
                                                         if (active) tab.selectedIcon else tab.unselectedIcon,
@@ -336,7 +378,10 @@ private fun QuestLearnAuthenticatedApp(viewModel: QuestViewModel) {
                                             val active = selectedTab == idx
                                             NavigationRailItem(
                                                 selected = active,
-                                                onClick = { selectedTab = idx },
+                                                onClick = {
+                                                    if (selectedTab != idx) HapticFeedbackHelper.tap(context)
+                                                    selectedTab = idx
+                                                },
                                                 icon = {
                                                     Icon(
                                                         if (active) tab.selectedIcon else tab.unselectedIcon,
@@ -456,6 +501,9 @@ private fun QuestLearnAuthenticatedApp(viewModel: QuestViewModel) {
                                             onBuyExtraCall = viewModel::buyExtraDailyAiCall,
                                             onUnlockMasterMode = viewModel::unlockMasterMode,
                                             onDisableMasterMode = viewModel::disableMasterMode,
+                                            onToggleHaptics = viewModel::setHapticsEnabled,
+                                            onSetDailyReminder = viewModel::setDailyReminder,
+                                            onSendTestReminder = viewModel::sendTestReminder,
                                             onSignOut = {
                                                 signOutUser(credentialManager, scope)
                                             },

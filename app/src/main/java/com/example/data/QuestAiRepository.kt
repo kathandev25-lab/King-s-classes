@@ -18,6 +18,7 @@ import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.TimeoutCancellationException
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
 import okhttp3.MediaType.Companion.toMediaType
@@ -28,10 +29,70 @@ import org.json.JSONArray
 import org.json.JSONObject
 
 private const val AI_TAG = "QuestAiRepository"
-private const val MODEL_NAME = "gemini-3.5-flash-lite"
-private const val REQUEST_TIMEOUT_MS = 50_000L
-private const val GEMINI_REST_URL =
-    "https://generativelanguage.googleapis.com/v1beta/models/$MODEL_NAME:generateContent"
+private const val PRIMARY_MODEL_NAME = "gemini-3.5-flash-lite"
+private const val FALLBACK_MODEL_1 = "gemini-3.8-flash"
+private const val FALLBACK_MODEL_2 = "gemini-4-hydrogen"
+private const val PRIMARY_TIMEOUT_MS = 35_000L
+private const val FALLBACK_TIMEOUT_MS = 40_000L
+
+private data class ModelSpec(
+    val name: String,
+    val thinkingLevel: ThinkingLevel,
+    val restThinkingLevel: String,
+    val timeoutMs: Long
+)
+
+private val MODEL_CANDIDATES = listOf(
+    ModelSpec(PRIMARY_MODEL_NAME, ThinkingLevel.MINIMAL, "MINIMAL", PRIMARY_TIMEOUT_MS),
+    ModelSpec(FALLBACK_MODEL_1, ThinkingLevel.LOW, "LOW", FALLBACK_TIMEOUT_MS),
+    ModelSpec(FALLBACK_MODEL_2, ThinkingLevel.LOW, "LOW", FALLBACK_TIMEOUT_MS)
+)
+
+private val QUIZ_MODEL_CANDIDATES = listOf(
+    ModelSpec(PRIMARY_MODEL_NAME, ThinkingLevel.LOW, "LOW", PRIMARY_TIMEOUT_MS),
+    ModelSpec(FALLBACK_MODEL_1, ThinkingLevel.LOW, "LOW", FALLBACK_TIMEOUT_MS),
+    ModelSpec(FALLBACK_MODEL_2, ThinkingLevel.LOW, "LOW", FALLBACK_TIMEOUT_MS)
+)
+
+private val BOILERPLATE_LINE_REGEX = Regex(
+    "(?i)(all rights reserved|isbn[-\\s:]*[0-9xX-]+|copyright\\s*[©(c)]|printed in\\s+[a-z]+|" +
+        "published by|table of contents|acknowledg(e)?ments?|\\.{4,}|_{5,}|" +
+        "https?://\\S+|www\\.\\S+|\\b[\\w.+-]+@[\\w-]+\\.[\\w.-]+\\b)"
+)
+
+private val EXAM_SIGNAL_KEYWORDS = listOf(
+    "definition", "defined as", "refers to", "known as", "law", "theorem", "principle",
+    "formula", "equation", "unit", "si unit", "calculate", "derivation", "proof",
+    "difference between", "distinguish", "compare", "contrast", "versus", "vs",
+    "cause", "causes", "effect", "effects", "reason", "mechanism", "process",
+    "steps", "stage", "stages", "phase", "function", "functions", "role",
+    "property", "properties", "characteristic", "features", "advantage", "disadvantage",
+    "limitation", "application", "exception", "rule", "types of", "classification",
+    "factor", "factors", "conditions", "required", "important", "key", "note:",
+    "summary", "conclusion", "therefore", "consequently", "result", "because"
+)
+
+private fun geminiRestUrl(modelName: String): String =
+    "https://generativelanguage.googleapis.com/v1beta/models/$modelName:generateContent"
+
+private fun isTransientOverload(error: Throwable): Boolean {
+    if (error is TimeoutCancellationException) return true
+    val msg = error.message.orEmpty().lowercase()
+    return "503" in msg ||
+        "high demand" in msg ||
+        "overloaded" in msg ||
+        "unavailable" in msg ||
+        "try again later" in msg ||
+        "429" in msg ||
+        "rate limit" in msg ||
+        "resource_exhausted" in msg ||
+        "resource exhausted" in msg ||
+        "quota" in msg ||
+        "500" in msg ||
+        "502" in msg ||
+        "504" in msg ||
+        "internal error" in msg
+}
 
 class QuestAiRepository(
     private val personalApiKeyProvider: () -> String = { "" }
@@ -51,11 +112,11 @@ class QuestAiRepository(
                 "summary" to Schema.string(description = "Concise 2-4 sentence summary grounded only in the document"),
                 "chapters" to Schema.array(
                     items = Schema.string(),
-                    description = "Main chapter titles or sections detected (3 to 8 items)"
+                    description = "Substantive academic chapter titles or core sections only (skip Cover, Preface, TOC, Acknowledgements, References, Index)"
                 ),
                 "topics" to Schema.array(
                     items = Schema.string(),
-                    description = "Specific study topics and key concepts detected (4 to 12 items)"
+                    description = "High-yield, exam-testable core concepts and topics actually taught in the document (5 to 12 items)"
                 ),
                 "ocrText" to Schema.string(
                     description = "Transcribed readable text from scanned pages if images were provided, otherwise empty string"
@@ -97,21 +158,21 @@ class QuestAiRepository(
                     values = listOf("EASY", "MEDIUM", "HARD", "EXPERT"),
                     description = "Question difficulty"
                 ),
-                "prompt" to Schema.string(description = "Clear question text grounded strictly in the study material"),
+                "prompt" to Schema.string(description = "High-yield, exam-oriented question stem grounded strictly in core concepts of the PDF"),
                 "options" to Schema.array(
                     items = Schema.string(),
-                    description = "4 choices for MULTIPLE_CHOICE, [True, False] for TRUE_FALSE, empty list for other types"
+                    description = "4 plausible exam-grade choices (realistic distractors based on related PDF concepts/common misconceptions) for MULTIPLE_CHOICE, [True, False] for TRUE_FALSE, empty list for other types"
                 ),
                 "correctAnswer" to Schema.string(
-                    description = "Exact matching option text, True/False, missing blank word/phrase, or concise model answer"
+                    description = "Exact matching option text, True/False, crucial technical term/formula/value for FILL_BLANK, or marking-scheme-ready model answer for SHORT_ANSWER"
                 ),
                 "matchPairs" to Schema.array(
                     items = pairSchema,
-                    description = "3 to 4 pairs ONLY for MATCHING questions, otherwise empty array"
+                    description = "3 to 4 important concept-to-definition/unit/effect pairs ONLY for MATCHING questions, otherwise empty array"
                 ),
-                "hint" to Schema.string(description = "Helpful subtle hint without giving away the answer"),
-                "explanation" to Schema.string(description = "Clear explanation referencing the study material"),
-                "sourceRef" to Schema.string(description = "Document title or section name supporting this answer")
+                "hint" to Schema.string(description = "Helpful conceptual hint without giving away the answer"),
+                "explanation" to Schema.string(description = "Clear exam-style explanation justifying why the answer is correct (and key takeaway) using the PDF"),
+                "sourceRef" to Schema.string(description = "Exact document title and section/heading supporting this answer")
             ),
             optionalProperties = listOf("options", "matchPairs", "hint", "sourceRef")
         )
@@ -178,12 +239,57 @@ class QuestAiRepository(
         put("required", JSONArray(listOf("questions")))
     }
 
+    private val flashcardSchema by lazy {
+        val cardSchema = Schema.obj(
+            properties = mapOf(
+                "topic" to Schema.string(description = "Core syllabus topic for this flashcard"),
+                "front" to Schema.string(description = "Concise exam prompt, term, law, formula question, or concept to recall"),
+                "back" to Schema.string(description = "Crisp, accurate, exam-ready definition, formula, key distinction, or answer"),
+                "hint" to Schema.string(description = "Short memory cue or clue without giving away the full answer")
+            ),
+            optionalProperties = listOf("hint")
+        )
+        Schema.obj(
+            properties = mapOf(
+                "flashcards" to Schema.array(
+                    items = cardSchema,
+                    description = "High-yield exam revision flashcards strictly from the PDF"
+                )
+            )
+        )
+    }
+
+    private fun flashcardSchemaJson(): JSONObject = JSONObject().apply {
+        val cardObj = JSONObject().apply {
+            put("type", "OBJECT")
+            put(
+                "properties",
+                JSONObject().apply {
+                    put("topic", JSONObject().put("type", "STRING"))
+                    put("front", JSONObject().put("type", "STRING"))
+                    put("back", JSONObject().put("type", "STRING"))
+                    put("hint", JSONObject().put("type", "STRING"))
+                }
+            )
+            put("required", JSONArray(listOf("topic", "front", "back")))
+        }
+        put("type", "OBJECT")
+        put(
+            "properties",
+            JSONObject().apply {
+                put("flashcards", JSONObject().put("type", "ARRAY").put("items", cardObj))
+            }
+        )
+        put("required", JSONArray(listOf("flashcards")))
+    }
+
     private fun buildModel(
+        spec: ModelSpec,
         schema: Schema? = null,
         maxTokens: Int = 4096,
         sysInstruction: String? = null
     ): GenerativeModel = Firebase.ai.generativeModel(
-        modelName = MODEL_NAME,
+        modelName = spec.name,
         generationConfig = generationConfig {
             if (schema != null) {
                 responseMimeType = "application/json"
@@ -191,22 +297,45 @@ class QuestAiRepository(
             }
             maxOutputTokens = maxTokens
             thinkingConfig = thinkingConfig {
-                thinkingLevel = ThinkingLevel.MINIMAL
+                thinkingLevel = spec.thinkingLevel
             }
         },
         systemInstruction = sysInstruction?.let { content { text(it) } }
     )
 
-    private val docModel by lazy { buildModel(docAnalysisSchema, maxTokens = 4096) }
-    private val quizModel by lazy { buildModel(quizSchema, maxTokens = 8192) }
+    private val quizSystemPrompt =
+        "You are a senior academic examiner and textbook question-paper setter for King's Classes. " +
+            "Your ONLY job is to write high-yield, exam-oriented questions directly from the core examinable concepts inside the provided PDF excerpts. " +
+            "Think like a professor writing a real midterm, board, final, or competitive exam: test definitions, laws/principles/theorems, formulas/units/numericals, cause-and-effect, mechanisms/processes, comparisons/differences, exceptions, and real-world applications. " +
+            "NEVER write trivial or unimportant questions about author names, publisher/edition/copyright metadata, ISBNs, page numbers, table of contents entries, syllabus/course logistics, figure numbers, acknowledgements, preface fluff, or minor anecdotes. " +
+            "Every single question, answer, and explanation must be strictly grounded in the provided PDF text—never fabricate facts or drift off-topic. " +
+            "For multiple-choice questions, make every wrong option a plausible distractor based on closely related concepts or common student mistakes so students cannot guess blindly."
+
+    private val docModels by lazy {
+        MODEL_CANDIDATES.map { it to buildModel(it, docAnalysisSchema, maxTokens = 4096) }
+    }
+    private val quizModels by lazy {
+        QUIZ_MODEL_CANDIDATES.map { it to buildModel(it, quizSchema, maxTokens = 8192, sysInstruction = quizSystemPrompt) }
+    }
+
+    private val flashcardSystemPrompt =
+        "You are an expert exam revision coach for King's Classes. " +
+            "Create crisp, high-yield active-recall flashcards ONLY from the core examinable concepts inside the provided PDF excerpts. " +
+            "Prioritize definitions, formulas & SI units, laws/principles, key differences, cause-and-effect, mechanisms/steps, and common exam traps/exceptions. " +
+            "Never create cards about author names, publisher/copyright/ISBN metadata, page numbers, table of contents, acknowledgements, or trivia. " +
+            "Keep the front short and focused (one clear question or term), and keep the back accurate, concise, and easy to memorize."
+
+    private val flashcardModels by lazy {
+        QUIZ_MODEL_CANDIDATES.map { it to buildModel(it, flashcardSchema, maxTokens = 6144, sysInstruction = flashcardSystemPrompt) }
+    }
 
     private val tutorSystemPrompt =
         "You are Kat AI, the King's Classes personal study assistant. Answer strictly using the provided study document excerpts when available. " +
-            "Explain concepts clearly, break down mistakes gently, offer concrete examples, and cite which document section supports your answer. " +
+            "Explain concepts clearly, break down mistakes gently, offer concrete examples, highlight exam-important points, and cite which document section supports your answer. " +
             "If something is not present in the uploaded notes, explicitly say so before offering general context."
 
-    private val tutorModel by lazy {
-        buildModel(maxTokens = 2048, sysInstruction = tutorSystemPrompt)
+    private val tutorModels by lazy {
+        MODEL_CANDIDATES.map { it to buildModel(it, maxTokens = 2048, sysInstruction = tutorSystemPrompt) }
     }
 
     private suspend fun callWithPersonalKey(
@@ -214,60 +343,120 @@ class QuestAiRepository(
         contents: JSONArray,
         maxTokens: Int,
         responseSchema: JSONObject? = null,
-        sysInstruction: String? = null
+        sysInstruction: String? = null,
+        candidates: List<ModelSpec> = MODEL_CANDIDATES
     ): String = withContext(Dispatchers.IO) {
-        val body = JSONObject().apply {
-            put("contents", contents)
-            if (!sysInstruction.isNullOrBlank()) {
-                put(
-                    "systemInstruction",
-                    JSONObject().put("parts", JSONArray().put(JSONObject().put("text", sysInstruction)))
-                )
-            }
-            put(
-                "generationConfig",
-                JSONObject().apply {
-                    put("maxOutputTokens", maxTokens)
-                    put("thinkingConfig", JSONObject().put("thinkingLevel", "MINIMAL"))
-                    if (responseSchema != null) {
-                        put("responseMimeType", "application/json")
-                        put("responseSchema", responseSchema)
+        var lastError: Throwable? = null
+        for ((index, spec) in candidates.withIndex()) {
+            try {
+                val body = JSONObject().apply {
+                    put("contents", contents)
+                    if (!sysInstruction.isNullOrBlank()) {
+                        put(
+                            "systemInstruction",
+                            JSONObject().put("parts", JSONArray().put(JSONObject().put("text", sysInstruction)))
+                        )
                     }
+                    put(
+                        "generationConfig",
+                        JSONObject().apply {
+                            put("maxOutputTokens", maxTokens)
+                            put("thinkingConfig", JSONObject().put("thinkingLevel", spec.restThinkingLevel))
+                            if (responseSchema != null) {
+                                put("responseMimeType", "application/json")
+                                put("responseSchema", responseSchema)
+                            }
+                        }
+                    )
                 }
-            )
-        }
-        val request = Request.Builder()
-            .url(GEMINI_REST_URL)
-            .addHeader("x-goog-api-key", apiKey)
-            .addHeader("Content-Type", "application/json")
-            .post(body.toString().toRequestBody("application/json; charset=utf-8".toMediaType()))
-            .build()
+                val request = Request.Builder()
+                    .url(geminiRestUrl(spec.name))
+                    .addHeader("x-goog-api-key", apiKey)
+                    .addHeader("Content-Type", "application/json")
+                    .post(body.toString().toRequestBody("application/json; charset=utf-8".toMediaType()))
+                    .build()
 
-        httpClient.newCall(request).execute().use { response ->
-            val raw = response.body?.string().orEmpty()
-            if (!response.isSuccessful) {
-                val errMsg = runCatching {
-                    JSONObject(raw).optJSONObject("error")?.optString("message")
-                }.getOrNull()?.takeIf { it.isNotBlank() }
-                    ?: "Gemini API returned HTTP ${response.code}."
-                throw IllegalStateException("Personal API key error: $errMsg")
-            }
-            val root = JSONObject(raw)
-            val candidates = root.optJSONArray("candidates")
-            val parts = candidates?.optJSONObject(0)
-                ?.optJSONObject("content")
-                ?.optJSONArray("parts")
-            buildString {
-                if (parts != null) {
-                    for (i in 0 until parts.length()) {
-                        val p = parts.optJSONObject(i) ?: continue
-                        if (!p.optBoolean("thought", false)) {
-                            append(p.optString("text", ""))
+                val text = withTimeout(spec.timeoutMs) {
+                    httpClient.newCall(request).execute().use { response ->
+                        val raw = response.body?.string().orEmpty()
+                        if (!response.isSuccessful) {
+                            val errMsg = runCatching {
+                                JSONObject(raw).optJSONObject("error")?.optString("message")
+                            }.getOrNull()?.takeIf { it.isNotBlank() }
+                                ?: "Gemini API returned HTTP ${response.code}."
+                            val prefix = if (response.code in listOf(429, 500, 502, 503, 504)) {
+                                "HTTP ${response.code}: $errMsg"
+                            } else {
+                                "Personal API key error: $errMsg"
+                            }
+                            throw IllegalStateException(prefix)
+                        }
+                        val root = JSONObject(raw)
+                        val candidates = root.optJSONArray("candidates")
+                        val parts = candidates?.optJSONObject(0)
+                            ?.optJSONObject("content")
+                            ?.optJSONArray("parts")
+                        buildString {
+                            if (parts != null) {
+                                for (i in 0 until parts.length()) {
+                                    val p = parts.optJSONObject(i) ?: continue
+                                    if (!p.optBoolean("thought", false)) {
+                                        append(p.optString("text", ""))
+                                    }
+                                }
+                            }
                         }
                     }
                 }
+                if (text.isNotBlank()) return@withContext text
+                lastError = IllegalStateException("AI returned an empty response from ${spec.name}.")
+            } catch (e: CancellationException) {
+                if (e !is TimeoutCancellationException) throw e
+                lastError = e
+                Log.w(AI_TAG, "Personal key model ${spec.name} timed out; trying fallback if available.")
+            } catch (e: Exception) {
+                lastError = e
+                val msgLower = e.message.orEmpty().lowercase()
+                val modelMissing = index > 0 && ("404" in msgLower || "not found" in msgLower)
+                val retryable = isTransientOverload(e) || modelMissing
+                Log.w(AI_TAG, "Personal key model ${spec.name} failed (retryable=$retryable): ${e.message}")
+                if (!retryable) throw e
+            }
+            if (index < candidates.lastIndex) {
+                delay(400L)
             }
         }
+        throw (lastError ?: IllegalStateException("All Gemini models are currently busy. Please try again shortly."))
+    }
+
+    private suspend fun runFirebaseWithFallback(
+        models: List<Pair<ModelSpec, GenerativeModel>>,
+        block: suspend (GenerativeModel) -> String
+    ): String {
+        var lastError: Throwable? = null
+        for ((index, entry) in models.withIndex()) {
+            val (spec, model) = entry
+            try {
+                val result = withTimeout(spec.timeoutMs) { block(model) }
+                if (result.isNotBlank()) return result
+                lastError = IllegalStateException("AI returned an empty response from ${spec.name}.")
+            } catch (e: CancellationException) {
+                if (e !is TimeoutCancellationException) throw e
+                lastError = e
+                Log.w(AI_TAG, "Firebase model ${spec.name} timed out; trying fallback if available.")
+            } catch (e: Exception) {
+                lastError = e
+                val msgLower = e.message.orEmpty().lowercase()
+                val modelMissing = index > 0 && ("404" in msgLower || "not found" in msgLower)
+                val retryable = isTransientOverload(e) || modelMissing
+                Log.w(AI_TAG, "Firebase model ${spec.name} failed (retryable=$retryable): ${e.message}")
+                if (!retryable) throw e
+            }
+            if (index < models.lastIndex) {
+                delay(400L)
+            }
+        }
+        throw (lastError ?: IllegalStateException("All Gemini models are currently busy. Please try again shortly."))
     }
 
     private fun bitmapToBase64Jpeg(bitmap: Bitmap): String {
@@ -276,16 +465,119 @@ class QuestAiRepository(
         return Base64.encodeToString(out.toByteArray(), Base64.NO_WRAP)
     }
 
+    private fun cleanBoilerplate(rawText: String): String {
+        if (rawText.isBlank()) return ""
+        val kept = rawText.lineSequence()
+            .map { it.trimEnd() }
+            .filter { line ->
+                val trimmed = line.trim()
+                if (trimmed.isEmpty()) return@filter true
+                if (trimmed.matches(Regex("^\\d{1,4}$"))) return@filter false // lone page number
+                if (trimmed.matches(Regex("^(?i)page\\s+\\d+(\\s+of\\s+\\d+)?$"))) return@filter false
+                !BOILERPLATE_LINE_REGEX.containsMatchIn(trimmed)
+            }
+            .joinToString("\n")
+        return kept.replace(Regex("\\n{3,}"), "\n\n").trim()
+    }
+
+    /**
+     * Selects the highest-yield excerpts across the entire PDF rather than blindly taking
+     * only the first few pages (which are often cover/TOC/preface filler).
+     */
+    private fun selectExamContext(
+        rawText: String,
+        targetTopics: List<String>,
+        maxChars: Int
+    ): String {
+        val cleaned = cleanBoilerplate(rawText)
+        if (cleaned.isBlank()) return ""
+        if (cleaned.length <= maxChars) return cleaned
+
+        val chunkSize = 2_000
+        val step = 1_800
+        val chunks = mutableListOf<Pair<Int, String>>()
+        var pos = 0
+        var index = 0
+        while (pos < cleaned.length) {
+            val end = minOf(cleaned.length, pos + chunkSize)
+            chunks.add(index to cleaned.substring(pos, end).trim())
+            if (end >= cleaned.length) break
+            pos += step
+            index++
+        }
+        if (chunks.isEmpty()) return cleaned.take(maxChars)
+
+        val topicKeywords = targetTopics
+            .flatMap { it.lowercase().split(Regex("[^a-z0-9]+")) }
+            .filter { it.length >= 4 }
+            .distinct()
+
+        val scored = chunks.map { (idx, text) ->
+            val lower = text.lowercase()
+            var score = 0
+            // Boost chunks matching selected/weak topics or user question
+            topicKeywords.forEach { kw ->
+                if (kw in lower) score += 8
+            }
+            // Boost chunks rich in exam-oriented signals
+            EXAM_SIGNAL_KEYWORDS.forEach { signal ->
+                if (signal in lower) score += 2
+            }
+            // Boost chunks with formulas/numbers/structured lists typical of core notes
+            if (text.contains('=')) score += 3
+            if (Regex("\\b\\d+(\\.\\d+)?\\s*(%|m/s|kg|mol|Hz|V|A|W|J|N|°C|K|cm|mm|km|sec|s)\\b").containsMatchIn(text)) score += 3
+            // Penalize very first chunk slightly if it looks like cover/metadata/TOC
+            if (idx == 0 && (lower.contains("contents") || lower.contains("preface") || lower.contains("edition") || lower.contains("syllabus"))) {
+                score -= 10
+            }
+            // Penalize sparse chunks (likely headings/cover page)
+            if (text.count { it.isLetterOrDigit() } < 400) score -= 5
+            Triple(idx, text, score)
+        }
+
+        val maxChunks = maxOf(2, maxChars / chunkSize)
+        val picked = linkedSetOf<Int>()
+
+        // 1) Guarantee spread across the body of the PDF (skipping chunk 0 if doc has many chunks)
+        val spreadPool = if (chunks.size >= 4) chunks.drop(1) else chunks
+        val spreadTargets = minOf(maxChunks / 2, spreadPool.size).coerceAtLeast(1)
+        for (i in 0 until spreadTargets) {
+            val pickIdx = (i * (spreadPool.size - 1)) / maxOf(1, spreadTargets - 1)
+            picked.add(spreadPool[pickIdx].first)
+        }
+
+        // 2) Fill remaining budget with highest-scoring topic & exam-signal chunks
+        scored.sortedByDescending { it.third }.forEach { (idx, _, _) ->
+            if (picked.size < maxChunks) {
+                picked.add(idx)
+            }
+        }
+
+        val ordered = picked.sorted().mapNotNull { idx ->
+            chunks.firstOrNull { it.first == idx }?.second?.let { idx to it }
+        }
+
+        return buildString {
+            ordered.forEachIndexed { posIdx, (chunkIdx, text) ->
+                if (length + text.length > maxChars) return@forEachIndexed
+                appendLine("[Excerpt ${posIdx + 1} · Part ${chunkIdx + 1}/${chunks.size}]")
+                appendLine(text)
+                appendLine()
+            }
+        }.trim()
+    }
+
     suspend fun analyzeDocument(
         title: String,
         extractedText: String,
         scannedPages: List<Bitmap> = emptyList()
     ): Result<DocumentAnalysisResult> = try {
-        val excerpt = extractedText.take(24_000)
+        val excerpt = selectExamContext(extractedText, emptyList(), maxChars = 42_000)
         val promptInstructions = buildString {
-            appendLine("Analyze the study document titled \"$title\".")
-            appendLine("Extract a concise summary, major chapters/headings, and distinct testable study topics.")
-            appendLine("Only report concepts actually present in the provided text or page images. Do not invent topics.")
+            appendLine("Analyze the study document titled \"$title\" for exam preparation.")
+            appendLine("Extract a concise summary, major academic chapters/headings, and distinct high-yield, EXAM-TESTABLE topics.")
+            appendLine("Ignore front-matter/metadata (cover page, copyright, ISBN, acknowledgements, preface, table of contents, references, index).")
+            appendLine("Only report substantive concepts actually taught in the provided text or page images. Do not invent topics.")
             if (scannedPages.isNotEmpty()) {
                 appendLine("This PDF appears to be scanned/image-based. Transcribe the key readable text from the attached pages into ocrText.")
             }
@@ -310,22 +602,20 @@ class QuestAiRepository(
                 }
             }
             val contents = JSONArray().put(JSONObject().put("role", "user").put("parts", parts))
-            withTimeout(REQUEST_TIMEOUT_MS) {
-                callWithPersonalKey(
-                    apiKey = personalKey,
-                    contents = contents,
-                    maxTokens = 4096,
-                    responseSchema = docAnalysisSchemaJson()
-                )
-            }
+            callWithPersonalKey(
+                apiKey = personalKey,
+                contents = contents,
+                maxTokens = 4096,
+                responseSchema = docAnalysisSchemaJson()
+            )
         } else {
             val promptContent = content {
                 text(promptInstructions)
                 scannedPages.take(3).forEach { image(it) }
             }
-            withTimeout(REQUEST_TIMEOUT_MS) {
+            runFirebaseWithFallback(docModels) { model ->
                 val buffer = StringBuilder()
-                docModel.generateContentStream(promptContent).collect { chunk ->
+                model.generateContentStream(promptContent).collect { chunk ->
                     buffer.append(chunk.text.orEmpty())
                 }
                 buffer.toString()
@@ -380,44 +670,60 @@ class QuestAiRepository(
         recentPrompts: List<String> = emptyList()
     ): Result<List<QuizQuestion>> = try {
         val count = questionCount.coerceIn(3, 15)
+        val targetTopics = (selectedTopics + weakTopics).distinct()
+        val usableDocs = documents.take(4)
+        val perDocBudget = when {
+            usableDocs.size <= 1 -> 45_000
+            usableDocs.size == 2 -> 26_000
+            else -> 18_000
+        }
         val combinedContext = buildString {
-            documents.take(4).forEach { doc ->
-                val slice = doc.extractedText.ifBlank { doc.summary }.take(9_000)
+            usableDocs.forEach { doc ->
+                val raw = doc.extractedText.ifBlank { doc.summary }
+                val slice = selectExamContext(raw, targetTopics, maxChars = perDocBudget)
                 if (slice.isNotBlank()) {
                     appendLine("=== DOCUMENT: ${doc.title} ===")
                     appendLine(slice)
                     appendLine()
                 }
             }
-        }.take(28_000)
+        }.take(55_000)
 
         val promptText = buildString {
-            appendLine("Generate exactly $count high-quality quiz questions for King's Classes.")
+            appendLine("Generate exactly $count HIGH-YIELD, EXAM-ORIENTED quiz questions strictly from the uploaded PDF excerpts below.")
             appendLine("Quiz Mode: ${mode.title}.")
-            appendLine("Target Difficulty: ${difficulty.label} (Easy=recall/definitions, Medium=understanding/application, Hard=reasoning/problem-solving, Expert=deep synthesis).")
+            appendLine(
+                "Target Difficulty: ${difficulty.label} " +
+                    "(Easy=core definitions/laws/key terms, Medium=conceptual understanding/comparisons/application, " +
+                    "Hard=multi-step reasoning/numericals/exceptions/case scenarios, Expert=deep synthesis/tricky exam traps/multi-concept integration)."
+            )
             if (selectedTopics.isNotEmpty()) {
-                appendLine("Selected Topics: ${selectedTopics.joinToString(", ")}")
+                appendLine("Focus on these core syllabus topics: ${selectedTopics.joinToString(", ")}")
             }
             if (weakTopics.isNotEmpty()) {
-                appendLine("Prioritize reinforcement for these weak/due-for-revision topics: ${weakTopics.joinToString(", ")}")
+                appendLine("Prioritize high-yield revision on these weak topics: ${weakTopics.joinToString(", ")}")
             }
-            appendLine("Include a variety of question types: MULTIPLE_CHOICE, TRUE_FALSE, FILL_BLANK, MATCHING, and SHORT_ANSWER.")
-            appendLine("Rules:")
-            appendLine("- Ground EVERY question strictly in the provided study documents below. Never fabricate unsupported facts.")
-            appendLine("- For MULTIPLE_CHOICE provide exactly 4 distinct options and set correctAnswer to the EXACT text of the right option.")
-            appendLine("- For TRUE_FALSE set options to [\"True\", \"False\"] and correctAnswer to \"True\" or \"False\".")
-            appendLine("- For FILL_BLANK include \"____\" in prompt and set correctAnswer to the missing word or short phrase.")
-            appendLine("- For MATCHING include 3 or 4 matchPairs and leave options empty.")
-            appendLine("- For SHORT_ANSWER leave options/matchPairs empty and set correctAnswer to a concise ideal phrase/answer.")
-            appendLine("- Provide a helpful hint and clear explanation citing the source document section in sourceRef.")
+            appendLine("Question mix: emphasize MULTIPLE_CHOICE (majority) plus TRUE_FALSE, FILL_BLANK, MATCHING, and SHORT_ANSWER.")
+            appendLine("STRICT EXAM-SETTER RULES:")
+            appendLine("- Ground EVERY question strictly in the substantive academic content of the PDF excerpts below. Never ask about outside knowledge.")
+            appendLine("- Ask ONLY IMPORTANT, EXAM-WORTHY concepts: definitions, formulas/units/calculations, laws/principles, cause-and-effect, mechanisms/steps, differences/comparisons, classifications, exceptions, and practical/problem-solving applications.")
+            appendLine("- NEVER ask trivial questions about author names, edition/year/publisher, ISBN, page numbers, table of contents, course overview, figure/table numbers, acknowledgements, preface fluff, or minor passing anecdotes.")
+            appendLine("- Self-check EVERY question before returning it: 'Would a teacher/examiner put this on a real exam paper?' If NO, replace it with a core concept from the PDF.")
+            appendLine("- For MULTIPLE_CHOICE: provide exactly 4 distinct options of similar length/tone; make the 3 distractors plausible exam traps (related terms or common misconceptions from the PDF, never silly/obvious wrong answers); set correctAnswer to the EXACT text of the right option.")
+            appendLine("- For TRUE_FALSE: test a meaningful conceptual rule, condition, or common misconception (set options to [\"True\", \"False\"] and correctAnswer to \"True\" or \"False\").")
+            appendLine("- For FILL_BLANK: include \"____\" in prompt and blank out an important technical term, formula component, unit, law, or key value (not a generic filler word).")
+            appendLine("- For MATCHING: include 3 or 4 important concept-to-definition/property/unit/effect pairs and leave options empty.")
+            appendLine("- For SHORT_ANSWER: ask a concise exam question (define / state / explain why / differentiate / calculate) and put a crisp marking-scheme answer in correctAnswer.")
+            appendLine("- Spread questions across different excerpts/sections of the PDF so the whole uploaded material is tested thoroughly.")
+            appendLine("- Provide a helpful conceptual hint, a clear exam-ready explanation, and cite the document title + section/excerpt in sourceRef.")
             if (recentPrompts.isNotEmpty()) {
-                appendLine("Avoid repeating these recent questions:")
-                recentPrompts.take(8).forEach { appendLine("- ${it.take(120)}") }
+                appendLine("Do NOT repeat or paraphrase these recent questions:")
+                recentPrompts.take(10).forEach { appendLine("- ${it.take(120)}") }
             }
             if (combinedContext.isNotBlank()) {
-                appendLine("\n--- SOURCE STUDY MATERIALS ---\n$combinedContext")
+                appendLine("\n--- SOURCE PDF EXCERPTS ---\n$combinedContext")
             } else {
-                appendLine("\nNote: No PDF text was provided; generate foundational conceptual questions covering the selected topics only.")
+                appendLine("\nNote: No PDF text was extracted; generate core exam-oriented conceptual questions strictly on the selected topics.")
             }
         }
 
@@ -428,18 +734,18 @@ class QuestAiRepository(
                     .put("role", "user")
                     .put("parts", JSONArray().put(JSONObject().put("text", promptText)))
             )
-            withTimeout(REQUEST_TIMEOUT_MS) {
-                callWithPersonalKey(
-                    apiKey = personalKey,
-                    contents = contents,
-                    maxTokens = 8192,
-                    responseSchema = quizSchemaJson()
-                )
-            }
+            callWithPersonalKey(
+                apiKey = personalKey,
+                contents = contents,
+                maxTokens = 8192,
+                responseSchema = quizSchemaJson(),
+                sysInstruction = quizSystemPrompt,
+                candidates = QUIZ_MODEL_CANDIDATES
+            )
         } else {
-            withTimeout(REQUEST_TIMEOUT_MS) {
+            runFirebaseWithFallback(quizModels) { model ->
                 val buffer = StringBuilder()
-                quizModel.generateContentStream(promptText).collect { chunk ->
+                model.generateContentStream(promptText).collect { chunk ->
                     buffer.append(chunk.text.orEmpty())
                 }
                 buffer.toString()
@@ -549,22 +855,279 @@ class QuestAiRepository(
         return result
     }
 
+    suspend fun generateFlashcards(
+        documents: List<StudyDocument>,
+        selectedTopics: List<String>,
+        count: Int = 8
+    ): Result<List<Flashcard>> = try {
+        val safeCount = count.coerceIn(4, 16)
+        val usableDocs = documents.take(4)
+        val perDocBudget = when {
+            usableDocs.size <= 1 -> 45_000
+            usableDocs.size == 2 -> 25_000
+            else -> 16_000
+        }
+        val combinedContext = buildString {
+            usableDocs.forEach { doc ->
+                val raw = doc.extractedText.ifBlank { doc.summary }
+                val slice = selectExamContext(raw, selectedTopics, maxChars = perDocBudget)
+                if (slice.isNotBlank()) {
+                    appendLine("=== DOCUMENT: ${doc.title} ===")
+                    appendLine(slice)
+                    appendLine()
+                }
+            }
+        }.take(52_000)
+
+        val primaryDoc = usableDocs.firstOrNull()
+        val promptText = buildString {
+            appendLine("Create exactly $safeCount HIGH-YIELD, EXAM-ORIENTED flashcards strictly from the PDF excerpts below.")
+            if (selectedTopics.isNotEmpty()) {
+                appendLine("Focus on these syllabus topics: ${selectedTopics.joinToString(", ")}")
+            }
+            appendLine("RULES:")
+            appendLine("- Each card must test one important concept: definition, formula/unit, theorem/law, difference, process step, or exception.")
+            appendLine("- Skip cover pages, copyright, author names, TOC, references, and unimportant trivia.")
+            appendLine("- front: concise prompt/term/question (max ~150 chars).")
+            appendLine("- back: crisp, accurate, exam-ready explanation/answer (max ~400 chars).")
+            appendLine("- hint: brief memory trigger without revealing the full answer.")
+            appendLine("- Spread cards across different sections of the PDF.")
+            if (combinedContext.isNotBlank()) {
+                appendLine("\n--- SOURCE PDF EXCERPTS ---\n$combinedContext")
+            } else {
+                appendLine("\nNote: No extracted text available; generate concise exam revision flashcards strictly on the selected topics.")
+            }
+        }
+
+        val personalKey = personalApiKeyProvider().trim()
+        val jsonString = if (personalKey.isNotEmpty()) {
+            val contents = JSONArray().put(
+                JSONObject()
+                    .put("role", "user")
+                    .put("parts", JSONArray().put(JSONObject().put("text", promptText)))
+            )
+            callWithPersonalKey(
+                apiKey = personalKey,
+                contents = contents,
+                maxTokens = 6144,
+                responseSchema = flashcardSchemaJson(),
+                sysInstruction = flashcardSystemPrompt,
+                candidates = QUIZ_MODEL_CANDIDATES
+            )
+        } else {
+            runFirebaseWithFallback(flashcardModels) { model ->
+                val buffer = StringBuilder()
+                model.generateContentStream(promptText).collect { chunk ->
+                    buffer.append(chunk.text.orEmpty())
+                }
+                buffer.toString()
+            }
+        }
+
+        if (jsonString.isBlank()) {
+            Result.failure(IllegalStateException("AI returned empty flashcards."))
+        } else {
+            val arr = JSONObject(jsonString).optJSONArray("flashcards")
+            val seenFronts = mutableSetOf<String>()
+            val cards = buildList {
+                if (arr != null) {
+                    for (i in 0 until arr.length()) {
+                        val obj = arr.optJSONObject(i) ?: continue
+                        val front = obj.optString("front").trim().take(580)
+                        val back = obj.optString("back").trim().take(1450)
+                        if (front.length < 3 || back.length < 2) continue
+                        if (!seenFronts.add(front.lowercase())) continue
+                        add(
+                            Flashcard(
+                                id = UUID.randomUUID().toString(),
+                                documentId = primaryDoc?.id.orEmpty().take(120),
+                                docTitle = primaryDoc?.title.orEmpty().take(130),
+                                topic = obj.optString("topic").trim()
+                                    .ifBlank { selectedTopics.firstOrNull() ?: "Key Concept" }
+                                    .take(110),
+                                front = front,
+                                back = back,
+                                hint = obj.optString("hint", "").trim().take(380),
+                                mastered = false,
+                                reviewCount = 0L
+                            )
+                        )
+                    }
+                }
+            }
+            if (cards.isEmpty()) {
+                Result.failure(IllegalStateException("Could not parse generated flashcards. Please try again."))
+            } else {
+                Result.success(cards)
+            }
+        }
+    } catch (e: TimeoutCancellationException) {
+        Log.e(AI_TAG, "Flashcard generation timed out", e)
+        Result.failure(IllegalStateException("Flashcard generation timed out. Please try again."))
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        Log.e(AI_TAG, "Flashcard generation failed: ${e.javaClass.simpleName}: ${e.message}", e)
+        Result.failure(e)
+    }
+
+    suspend fun generateBattleQuestions(
+        documents: List<StudyDocument>,
+        selectedTopics: List<String>
+    ): Result<List<BattleQuestion>> {
+        val targetCount = GameCatalog.BATTLE_QUESTION_COUNT
+        val usableDocs = documents.take(4)
+        val topics = selectedTopics.ifEmpty {
+            usableDocs.flatMap { it.selectedTopics }.distinct().take(10)
+        }
+        if (usableDocs.isEmpty() && topics.isEmpty()) {
+            return Result.failure(
+                IllegalStateException("Upload a study PDF in Library first so we can create 5 battle questions!")
+            )
+        }
+        // Request slightly more than 5 so we can filter out MATCHING cleanly and keep exact 5 varied questions.
+        val rawRes = generateQuizQuestions(
+            mode = QuizMode.PRACTICE,
+            difficulty = DifficultyLevel.MEDIUM,
+            questionCount = 8,
+            documents = usableDocs,
+            selectedTopics = topics,
+            weakTopics = emptyList()
+        )
+        return rawRes.mapCatching { list ->
+            val eligible = list.filter { it.type != QuestionType.MATCHING }
+                .ifEmpty { list }
+            // Ensure variety of difficulty/type when possible while picking exact 5
+            val ordered = eligible.sortedBy {
+                when (it.type) {
+                    QuestionType.MULTIPLE_CHOICE -> 0
+                    QuestionType.TRUE_FALSE -> 1
+                    QuestionType.FILL_BLANK -> 2
+                    QuestionType.SHORT_ANSWER -> 3
+                    QuestionType.MATCHING -> 4
+                }
+            }
+            val selected = ordered.take(targetCount)
+            if (selected.size < targetCount) {
+                throw IllegalStateException("Could not prepare $targetCount battle questions. Please try again.")
+            }
+            selected.map { q ->
+                val adjustedType = if (q.type == QuestionType.MATCHING) QuestionType.SHORT_ANSWER else q.type
+                BattleQuestion(
+                    id = q.id,
+                    type = adjustedType,
+                    topic = q.topic,
+                    difficulty = q.difficulty,
+                    prompt = q.prompt,
+                    options = if (adjustedType == QuestionType.TRUE_FALSE) listOf("True", "False") else q.options.take(4),
+                    correctAnswer = q.correctAnswer,
+                    timeLimitSeconds = GameCatalog.battleTimeLimitSeconds(adjustedType, q.difficulty),
+                    explanation = q.explanation,
+                    sourceRef = q.sourceRef
+                )
+            }
+        }
+    }
+
+    suspend fun generateBattleStudyGuide(
+        documents: List<StudyDocument>,
+        selectedTopics: List<String>
+    ): Result<String> = try {
+        val usableDocs = documents.take(4)
+        val perDocBudget = when {
+            usableDocs.size <= 1 -> 38_000
+            usableDocs.size == 2 -> 22_000
+            else -> 14_000
+        }
+        val combinedContext = buildString {
+            usableDocs.forEach { doc ->
+                val raw = doc.extractedText.ifBlank { doc.summary }
+                val slice = selectExamContext(raw, selectedTopics, maxChars = perDocBudget)
+                if (slice.isNotBlank()) {
+                    appendLine("=== DOCUMENT: ${doc.title} ===")
+                    appendLine(slice)
+                    appendLine()
+                }
+            }
+        }.take(45_000)
+
+        val promptText = buildString {
+            appendLine("You are Kat AI preparing TWO students for an upcoming 5-question timed 1v1 exam battle.")
+            appendLine("Write a clear, complete, easy-to-scan pre-battle study guide grounded STRICTLY in the PDF excerpts below so both players can understand every important concept before the battle begins.")
+            if (selectedTopics.isNotEmpty()) {
+                appendLine("Priority topics: ${selectedTopics.joinToString(", ")}")
+            }
+            appendLine("Use these clean headings (plain text with bullet points, no markdown tables):")
+            appendLine("1. Big Picture Summary")
+            appendLine("2. Core Definitions & Laws")
+            appendLine("3. Key Formulas, Units & Values (if present)")
+            appendLine("4. Important Differences & Relationships")
+            appendLine("5. Common Exam Traps & Quick Tips")
+            appendLine("Keep it crisp, accurate, and high-yield (under 5,000 characters). Never fabricate facts outside the PDF.")
+            if (combinedContext.isNotBlank()) {
+                appendLine("\n--- SOURCE PDF EXCERPTS ---\n$combinedContext")
+            } else {
+                appendLine("\nNote: No extracted PDF text available; explain the priority topics clearly for exam prep.")
+            }
+        }
+
+        val personalKey = personalApiKeyProvider().trim()
+        val reply = if (personalKey.isNotEmpty()) {
+            val contents = JSONArray().put(
+                JSONObject()
+                    .put("role", "user")
+                    .put("parts", JSONArray().put(JSONObject().put("text", promptText)))
+            )
+            callWithPersonalKey(
+                apiKey = personalKey,
+                contents = contents,
+                maxTokens = 2048,
+                sysInstruction = tutorSystemPrompt,
+                candidates = MODEL_CANDIDATES
+            )
+        } else {
+            runFirebaseWithFallback(tutorModels) { model ->
+                val buffer = StringBuilder()
+                model.generateContentStream(promptText).collect { chunk ->
+                    buffer.append(chunk.text.orEmpty())
+                }
+                buffer.toString()
+            }
+        }
+
+        if (reply.isBlank()) {
+            Result.failure(IllegalStateException("Kat AI returned an empty study guide."))
+        } else {
+            Result.success(reply.trim().take(5800))
+        }
+    } catch (e: TimeoutCancellationException) {
+        Log.e(AI_TAG, "Battle study guide timed out", e)
+        Result.failure(IllegalStateException("Kat AI study guide timed out. Please try again."))
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        Log.e(AI_TAG, "Battle study guide failed: ${e.javaClass.simpleName}: ${e.message}", e)
+        Result.failure(e)
+    }
+
     suspend fun streamTutorReply(
         userMessage: String,
         historyMessages: List<TutorMessage>,
         contextDocs: List<StudyDocument>,
         onChunk: (String) -> Unit
     ): Result<String> = try {
+        val queryHints = listOf(userMessage)
         val docContext = buildString {
             contextDocs.take(3).forEach { doc ->
-                val text = doc.extractedText.ifBlank { doc.summary }.take(7_000)
+                val raw = doc.extractedText.ifBlank { doc.summary }
+                val text = selectExamContext(raw, queryHints, maxChars = 10_000)
                 if (text.isNotBlank()) {
                     appendLine("=== ${doc.title} ===")
                     appendLine(text)
                     appendLine()
                 }
             }
-        }.take(20_000)
+        }.take(24_000)
 
         val personalKey = personalApiKeyProvider().trim()
         val fullReply = if (personalKey.isNotEmpty()) {
@@ -598,16 +1161,14 @@ class QuestAiRepository(
                     JSONArray().put(JSONObject().put("text", userMessage))
                 )
             )
-            withTimeout(REQUEST_TIMEOUT_MS) {
-                val reply = callWithPersonalKey(
-                    apiKey = personalKey,
-                    contents = contents,
-                    maxTokens = 2048,
-                    sysInstruction = tutorSystemPrompt
-                )
-                if (reply.isNotBlank()) onChunk(reply)
-                reply
-            }
+            val reply = callWithPersonalKey(
+                apiKey = personalKey,
+                contents = contents,
+                maxTokens = 2048,
+                sysInstruction = tutorSystemPrompt
+            )
+            if (reply.isNotBlank()) onChunk(reply)
+            reply
         } else {
             val chatHistory = mutableListOf<Content>()
             if (docContext.isNotBlank()) {
@@ -627,8 +1188,8 @@ class QuestAiRepository(
                 chatHistory.add(content(role) { text(msg.text.take(3000)) })
             }
 
-            withTimeout(REQUEST_TIMEOUT_MS) {
-                val chat = tutorModel.startChat(history = chatHistory)
+            runFirebaseWithFallback(tutorModels) { model ->
+                val chat = model.startChat(history = chatHistory)
                 val buffer = StringBuilder()
                 chat.sendMessageStream(userMessage).collect { chunk ->
                     val delta = chunk.text

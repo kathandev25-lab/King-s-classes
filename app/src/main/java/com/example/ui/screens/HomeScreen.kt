@@ -20,10 +20,12 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.AccountTree
 import androidx.compose.material.icons.rounded.AutoAwesome
+import androidx.compose.material.icons.rounded.Bolt
 import androidx.compose.material.icons.rounded.CardGiftcard
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.EmojiEvents
 import androidx.compose.material.icons.rounded.Favorite
+import androidx.compose.material.icons.rounded.Leaderboard
 import androidx.compose.material.icons.rounded.LocalFireDepartment
 import androidx.compose.material.icons.rounded.MenuBook
 import androidx.compose.material.icons.rounded.MonetizationOn
@@ -31,6 +33,7 @@ import androidx.compose.material.icons.rounded.Palette
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Psychology
 import androidx.compose.material.icons.rounded.Shield
+import androidx.compose.material.icons.rounded.Style
 import androidx.compose.material.icons.rounded.TrendingUp
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -126,8 +129,9 @@ fun HomeScreen(
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 StatPill(Icons.Rounded.LocalFireDepartment, "${profile.currentStreak}d", StreakFlame)
-                StatPill(Icons.Rounded.Favorite, "${profile.hearts}/5", HeartCrimson)
-                StatPill(Icons.Rounded.MonetizationOn, "${profile.coins}", MaterialTheme.colorScheme.tertiary)
+                val maxHearts = if (profile.isMasterMode) GameCatalog.MASTER_MAX_HEARTS else GameCatalog.MAX_HEARTS
+                StatPill(Icons.Rounded.Favorite, "${profile.hearts}/$maxHearts", HeartCrimson)
+                StatPill(Icons.Rounded.MonetizationOn, GameCatalog.formatCompactCoins(profile.coins), MaterialTheme.colorScheme.tertiary)
                 Spacer(Modifier.weight(1f))
                 StatPill(Icons.Rounded.TrendingUp, "${profile.totalXp} XP", MaterialTheme.colorScheme.primary)
             }
@@ -152,7 +156,7 @@ fun HomeScreen(
                             style = MaterialTheme.typography.titleSmall
                         )
                         Text(
-                            text = "$xpInto / $xpNeeded XP",
+                            text = if (profile.level >= GameCatalog.MAX_LEVEL) "MAX · King" else "$xpInto / $xpNeeded XP",
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -161,7 +165,11 @@ fun HomeScreen(
                     AnimatedXpBar(current = xpInto, target = xpNeeded, height = 12.dp)
                     Spacer(Modifier.height(6.dp))
                     Text(
-                        text = "${maxOf(0L, xpNeeded - xpInto)} XP to Lv.${profile.level + 1} · ${GameCatalog.levelTitle(profile.level + 1)}",
+                        text = if (profile.level >= GameCatalog.MAX_LEVEL) {
+                            "Level 50 reached — You are the King!"
+                        } else {
+                            "${maxOf(0L, xpNeeded - xpInto)} XP to Lv.${profile.level + 1} · ${GameCatalog.levelTitle(profile.level + 1)}"
+                        },
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -354,6 +362,27 @@ fun HomeScreen(
                 }
                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     QuickActionTile(
+                        title = "Flashcards",
+                        subtitle = if (state.flashcards.isEmpty()) "Create deck" else "${state.unmasteredFlashcardsCount} to review",
+                        icon = Icons.Rounded.Style,
+                        tint = Color(0xFF0D9488),
+                        onClick = { onOpenOverlay(QuestOverlay.Flashcards) },
+                        modifier = Modifier.weight(1f)
+                    )
+                    QuickActionTile(
+                        title = "Friend Battles",
+                        subtitle = if (state.socialBadgeCount > 0) "${state.socialBadgeCount} new!" else "${state.acceptedFriends.size} friends · ±50 XP",
+                        icon = Icons.Rounded.Bolt,
+                        tint = Color(0xFFF59E0B),
+                        onClick = {
+                            QuestOverlay.Leaderboard.pendingTab = if (state.incomingBattleChallenges.isNotEmpty()) 2 else 1
+                            onOpenOverlay(QuestOverlay.Leaderboard)
+                        },
+                        modifier = Modifier.weight(1f)
+                    )
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    QuickActionTile(
                         title = "Kat AI",
                         subtitle = "Ask your PDFs",
                         icon = Icons.Rounded.AutoAwesome,
@@ -398,6 +427,119 @@ fun HomeScreen(
                     }
                     Spacer(Modifier.height(14.dp))
                     WeeklyActivityChart(activityList = state.weeklyActivity)
+                }
+            }
+        }
+
+        // 7b. Weekly Leaderboard Preview
+        item {
+            val topEntries = state.leaderboard.take(3)
+            Surface(
+                color = MaterialTheme.colorScheme.surface,
+                shape = RoundedCornerShape(22.dp),
+                tonalElevation = 1.dp,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable {
+                        QuestOverlay.Leaderboard.pendingTab = 0
+                        onOpenOverlay(QuestOverlay.Leaderboard)
+                    }
+                    .testTag("home_leaderboard_card")
+            ) {
+                Column(
+                    modifier = Modifier.padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Icon(
+                                Icons.Rounded.Leaderboard,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(22.dp)
+                            )
+                            Text("Weekly Leaderboard", style = MaterialTheme.typography.titleMedium)
+                        }
+                        Text(
+                            "View All",
+                            style = MaterialTheme.typography.labelLarge,
+                            color = MaterialTheme.colorScheme.primary
+                        )
+                    }
+
+                    if (topEntries.isEmpty()) {
+                        Text(
+                            text = "Rankings will appear here. Tap to view Leaderboard, add friends, or start 1v1 battles.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    } else {
+                        topEntries.forEachIndexed { idx, entry ->
+                            val rank = idx + 1
+                            val targetUid = entry.userId.ifBlank { entry.id }
+                            val isMe = targetUid == state.myUid
+                            val rankTint = when (rank) {
+                                1 -> Color(0xFFF59E0B)
+                                2 -> Color(0xFF94A3B8)
+                                else -> Color(0xFFB45309)
+                            }
+                            Surface(
+                                color = if (isMe) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.4f)
+                                else MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.65f),
+                                shape = RoundedCornerShape(14.dp),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 12.dp, vertical = 8.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                ) {
+                                    Text(
+                                        text = "#$rank",
+                                        style = MaterialTheme.typography.titleSmall,
+                                        fontWeight = FontWeight.ExtraBold,
+                                        color = rankTint
+                                    )
+                                    QuestAvatar(
+                                        outfitId = entry.equippedOutfit,
+                                        accessoryId = entry.equippedAccessory,
+                                        backgroundId = entry.equippedBackground,
+                                        size = 34.dp
+                                    )
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            text = if (isMe) "${entry.displayName} (You)" else entry.displayName,
+                                            style = MaterialTheme.typography.titleSmall,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                        Text(
+                                            text = "Lv.${entry.level} · ${GameCatalog.levelTitle(entry.level)}",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
+                                    Text(
+                                        text = "${entry.weeklyXp} XP",
+                                        style = MaterialTheme.typography.labelLarge,
+                                        fontWeight = FontWeight.Bold,
+                                        color = MaterialTheme.colorScheme.primary
+                                    )
+                                }
+                            }
+                        }
+                    }
                 }
             }
         }

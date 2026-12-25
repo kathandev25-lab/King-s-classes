@@ -38,6 +38,8 @@ import androidx.compose.material.icons.rounded.LocalFireDepartment
 import androidx.compose.material.icons.rounded.Shield
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.ui.platform.LocalContext
+import com.example.core.HapticFeedbackHelper
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
@@ -84,6 +86,7 @@ fun QuizAndBossScreen(
     onExit: () -> Unit
 ) {
     BackHandler(onBack = onExit)
+    val context = LocalContext.current
     var index by remember(quiz.sessionId) { mutableIntStateOf(0) }
     var selectedOption by remember(index) { mutableStateOf("") }
     var typedAnswer by remember(index) { mutableStateOf("") }
@@ -437,6 +440,7 @@ fun QuizAndBossScreen(
                             isLastCorrect = ok
                             submitted = true
                             results[q.id] = ok
+                            if (ok) HapticFeedbackHelper.success(context) else HapticFeedbackHelper.error(context)
                             if (!ok && quiz.loseHeartsOnWrong) {
                                 localHearts = maxOf(0, localHearts - 1)
                                 onWrongAnswerHeartPenalty()
