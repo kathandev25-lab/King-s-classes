@@ -118,6 +118,8 @@ test("Owner can create and update their profile; cross-user access denied", asyn
       coins: 60,
       masterHeartsDateKey: "",
       lastLeaderboardRewardWeek: "2026_W52",
+      weeklyXp: 240,
+      weeklyXpWeekKey: "2026_W52",
       updatedAt: new Date(Date.now() - 900),
     })
   );
@@ -265,12 +267,27 @@ test("Public leaderboard allows signed-in reads and owner-only writes", async ()
       userId: ALICE,
       displayName: "Alice",
       weeklyXp: 350,
+      weekKey: "2026_W52",
+      lastWeekXp: 420,
+      lastWeekKey: "2026_W51",
       level: 3,
       currentStreak: 4,
       equippedOutfit: "outfit_emerald",
       equippedAccessory: "acc_none",
       equippedBackground: "bg_twilight",
       updatedAt: now,
+    })
+  );
+  await assertFails(
+    aliceDb.collection("leaderboard").doc(ALICE).update({
+      weekKey: "2026_W52_invalid_too_long_week_key",
+      updatedAt: new Date(Date.now() - 1000),
+    })
+  );
+  await assertFails(
+    aliceDb.collection("leaderboard").doc(ALICE).update({
+      lastWeekXp: -10,
+      updatedAt: new Date(Date.now() - 1000),
     })
   );
   await assertSucceeds(bobDb.collection("leaderboard").get());

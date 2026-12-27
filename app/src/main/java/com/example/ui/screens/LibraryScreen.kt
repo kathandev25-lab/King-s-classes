@@ -63,6 +63,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.R
 import com.example.data.DocumentStatus
@@ -245,7 +246,7 @@ fun LibraryScreen(
                                 )
                             }
                             Column(modifier = Modifier.weight(1f)) {
-                                Text(doc.title, style = MaterialTheme.typography.titleMedium, maxLines = 1)
+                                Text(doc.title, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                 Text(
                                     "${doc.collectionName} · ${doc.pageCount}p · ${doc.wordCount} words · ${status.label}",
                                     style = MaterialTheme.typography.labelSmall,
@@ -404,10 +405,16 @@ fun TopicPickerOverlay(
 
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Text("Topics (${selected.size} selected)", style = MaterialTheme.typography.titleMedium)
+                Text(
+                    "Topics (${selected.size} selected)",
+                    style = MaterialTheme.typography.titleMedium,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f)
+                )
                 Row {
                     TextButton(onClick = {
                         selected.clear()

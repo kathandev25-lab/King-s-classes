@@ -36,6 +36,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.Logout
 import androidx.compose.material.icons.automirrored.rounded.Send
+import androidx.compose.material.icons.automirrored.rounded.VolumeUp
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Bolt
 import androidx.compose.material.icons.rounded.CardGiftcard
@@ -92,6 +93,7 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.ui.unit.dp
 import com.example.BuildConfig
@@ -126,6 +128,7 @@ fun ProfileScreen(
     onUnlockMasterMode: (String) -> Unit,
     onDisableMasterMode: () -> Unit,
     onToggleHaptics: (Boolean) -> Unit,
+    onToggleSoundEffects: (Boolean) -> Unit,
     onSetBattleAlerts: (Boolean) -> Unit,
     onSetDailyReminder: (enabled: Boolean, hour: Int, minute: Int) -> Unit,
     onSendTestReminder: () -> Unit,
@@ -317,15 +320,21 @@ fun ProfileScreen(
                 Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Row(
+                            modifier = Modifier.weight(1f),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
                             Icon(Icons.Rounded.Bolt, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
-                            Text("AI Access & Quota", style = MaterialTheme.typography.titleMedium)
+                            Text(
+                                "AI Access & Quota",
+                                style = MaterialTheme.typography.titleMedium,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
                         }
                         Surface(
                             color = if (state.hasUnlimitedAi) Color(0xFF10B981).copy(alpha = 0.16f)
@@ -339,6 +348,8 @@ fun ProfileScreen(
                                     else -> "${state.remainingAiCallsToday}/${state.effectiveDailyAiLimit} left"
                                 },
                                 style = MaterialTheme.typography.labelMedium,
+                                maxLines = 1,
+                                softWrap = false,
                                 color = if (state.hasUnlimitedAi) Color(0xFF047857)
                                 else MaterialTheme.colorScheme.onPrimaryContainer,
                                 modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
@@ -673,6 +684,32 @@ fun ProfileScreen(
                             checked = state.hapticsEnabled,
                             onCheckedChange = onToggleHaptics,
                             modifier = Modifier.testTag("haptics_switch")
+                        )
+                    }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Row(
+                            modifier = Modifier.weight(1f),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Icon(Icons.AutoMirrored.Rounded.VolumeUp, contentDescription = null, tint = MaterialTheme.colorScheme.secondary, modifier = Modifier.size(20.dp))
+                            Column {
+                                Text("Sound Effects", style = MaterialTheme.typography.titleSmall)
+                                Text(
+                                    "Chimes & fanfares for rewards, crates, and boss wins.",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
+                        Switch(
+                            checked = state.soundEffectsEnabled,
+                            onCheckedChange = onToggleSoundEffects,
+                            modifier = Modifier.testTag("sound_effects_switch")
                         )
                     }
                 }
@@ -1078,35 +1115,47 @@ fun AchievementsOverlay(state: QuestUiState, onClose: () -> Unit) {
                 ) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Text("Mastery Progress", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+                        Text(
+                            "Mastery Progress",
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.SemiBold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f)
+                        )
                         Text(
                             "${if (totalCount == 0) 0 else (unlockedCount * 100) / totalCount}%",
                             style = MaterialTheme.typography.labelLarge,
-                            color = MaterialTheme.colorScheme.primary
+                            color = MaterialTheme.colorScheme.primary,
+                            maxLines = 1,
+                            softWrap = false
                         )
                     }
                     LinearProgressIndicator(
                         progress = { (unlockedCount.toFloat() / maxOf(1, totalCount).toFloat()).coerceIn(0f, 1f) },
                         modifier = Modifier.fillMaxWidth().height(8.dp).clip(RoundedCornerShape(999.dp))
                     )
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
                         FilterChip(
                             selected = filterMode == "ALL",
                             onClick = { filterMode = "ALL" },
-                            label = { Text("All ($totalCount)") }
+                            label = { Text("All ($totalCount)", maxLines = 1, softWrap = false) }
                         )
                         FilterChip(
                             selected = filterMode == "UNLOCKED",
                             onClick = { filterMode = "UNLOCKED" },
-                            label = { Text("Unlocked ($unlockedCount)") }
+                            label = { Text("Unlocked ($unlockedCount)", maxLines = 1, softWrap = false) }
                         )
                         FilterChip(
                             selected = filterMode == "LOCKED",
                             onClick = { filterMode = "LOCKED" },
-                            label = { Text("Locked (${totalCount - unlockedCount})") }
+                            label = { Text("Locked (${totalCount - unlockedCount})", maxLines = 1, softWrap = false) }
                         )
                     }
                 }
@@ -1186,9 +1235,32 @@ fun StatsOverlay(state: QuestUiState, onClose: () -> Unit) {
             items(state.topicMasteries.sortedByDescending { it.masteryPercent }, key = { it.id }) { m ->
                 Surface(color = MaterialTheme.colorScheme.surface, shape = RoundedCornerShape(16.dp), modifier = Modifier.fillMaxWidth()) {
                     Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                            Text(m.topicName, style = MaterialTheme.typography.titleSmall)
-                            Text("${m.masteryPercent}%", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = m.topicName,
+                                style = MaterialTheme.typography.titleSmall,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f)
+                            )
+                            Surface(
+                                color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.65f),
+                                shape = RoundedCornerShape(999.dp)
+                            ) {
+                                Text(
+                                    text = "${m.masteryPercent}%",
+                                    style = MaterialTheme.typography.labelLarge,
+                                    fontWeight = FontWeight.Bold,
+                                    color = MaterialTheme.colorScheme.primary,
+                                    maxLines = 1,
+                                    softWrap = false,
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 3.dp)
+                                )
+                            }
                         }
                         LinearProgressIndicator(
                             progress = { (m.masteryPercent / 100f).coerceIn(0f, 1f) },
@@ -1239,12 +1311,33 @@ fun MemoryRevivalOverlay(
                 } else {
                     items(due, key = { it.id }) { m ->
                         Surface(color = MaterialTheme.colorScheme.surface, shape = RoundedCornerShape(16.dp), modifier = Modifier.fillMaxWidth()) {
-                            Row(modifier = Modifier.padding(14.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth().padding(14.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(12.dp)
+                            ) {
                                 Column(modifier = Modifier.weight(1f)) {
-                                    Text(m.topicName, style = MaterialTheme.typography.titleSmall)
-                                    Text("Interval step ${m.repetitionStep + 1}/5 · ${m.masteryPercent}% mastery", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                    Text(
+                                        text = m.topicName,
+                                        style = MaterialTheme.typography.titleSmall,
+                                        maxLines = 2,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                    Text(
+                                        "Interval step ${m.repetitionStep + 1}/5 · ${m.masteryPercent}% mastery",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
                                 }
-                                Text("Due", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.error)
+                                Text(
+                                    "Due",
+                                    style = MaterialTheme.typography.labelLarge,
+                                    color = MaterialTheme.colorScheme.error,
+                                    maxLines = 1,
+                                    softWrap = false
+                                )
                             }
                         }
                     }

@@ -9,7 +9,9 @@ import com.example.core.AiSettingsStore
 import com.example.core.HapticFeedbackHelper
 import com.example.core.PdfTextExtractor
 import com.example.core.ReminderManager
+import com.example.core.SoundEffectsHelper
 import com.example.data.ActiveQuiz
+import com.example.data.RewardRarity
 import com.example.data.AvatarCosmetic
 import com.example.data.BattleAnswerEntry
 import com.example.data.ChestReward
@@ -101,6 +103,7 @@ data class QuestUiState(
     val personalApiKeyMasked: String = "",
     val isBuyingExtraCall: Boolean = false,
     val hapticsEnabled: Boolean = true,
+    val soundEffectsEnabled: Boolean = true,
     val reminderEnabled: Boolean = false,
     val battleAlertsEnabled: Boolean = true,
     val reminderHour: Int = 19,
@@ -177,17 +180,54 @@ data class QuestUiState(
     val currentWeekKey: String
         get() = DateUtils.currentWeekKey()
 
+    val previousWeekKey: String
+        get() = DateUtils.previousWeekKey()
+
     val myLeaderboardRank: Int?
         get() {
-            val idx = leaderboard.indexOfFirst { (it.userId.ifBlank { it.id }) == myUid }
+            val wk = currentWeekKey
+            val sorted = leaderboard.sortedWith(
+                compareByDescending<LeaderboardEntry> { it.effectiveWeeklyXp(wk) }
+                    .thenByDescending { it.level }
+                    .thenByDescending { it.currentStreak }
+            )
+            val idx = sorted.indexOfFirst { (it.userId.ifBlank { it.id }) == myUid }
             return if (idx >= 0) idx + 1 else null
+        }
+
+    val myWeeklyXp: Long
+        get() {
+            val wk = currentWeekKey
+            val entry = leaderboard.firstOrNull { (it.userId.ifBlank { it.id }) == myUid }
+            if (entry != null) return entry.effectiveWeeklyXp(wk)
+            return if (profile.weeklyXpWeekKey == wk) profile.weeklyXp else 0L
+        }
+
+    val myLastWeekRank: Int?
+        get() {
+            val prevWk = previousWeekKey
+            val sorted = leaderboard.sortedWith(
+                compareByDescending<LeaderboardEntry> { it.finalXpForWeek(prevWk) }
+                    .thenByDescending { it.level }
+                    .thenByDescending { it.currentStreak }
+            )
+            val idx = sorted.indexOfFirst { (it.userId.ifBlank { it.id }) == myUid }
+            return if (idx >= 0) idx + 1 else null
+        }
+
+    val myLastWeekXp: Long
+        get() {
+            val prevWk = previousWeekKey
+            val entry = leaderboard.firstOrNull { (it.userId.ifBlank { it.id }) == myUid } ?: return 0L
+            return entry.finalXpForWeek(prevWk)
         }
 
     val eligibleWinnerCrateTier: LeaderboardRewardTier?
         get() {
-            val rank = myLeaderboardRank ?: return null
+            val rank = myLastWeekRank ?: return null
             if (rank !in 1..3) return null
-            if (profile.lastLeaderboardRewardWeek == currentWeekKey) return null
+            if (myLastWeekXp <= 0L) return null
+            if (profile.lastLeaderboardRewardWeek == previousWeekKey) return null
             return GameCatalog.leaderboardRewardForRank(rank)
         }
 }
@@ -206,6 +246,7 @@ class QuestViewModel(
                 hasPersonalApiKey = key.isNotBlank(),
                 personalApiKeyMasked = AiSettingsStore.maskedKeyLabel(key),
                 hapticsEnabled = HapticFeedbackHelper.isEnabled(appContext),
+                soundEffectsEnabled = SoundEffectsHelper.isEnabled(appContext),
                 reminderEnabled = ReminderManager.isEnabled(appContext),
                 battleAlertsEnabled = ReminderManager.isBattleAlertsEnabled(appContext),
                 reminderHour = ReminderManager.getHour(appContext),
@@ -473,7 +514,8 @@ class QuestViewModel(
                     val res = repository.settleCompletedBattle(battle, _uiState.value.profile)
                     res.onSuccess { delta ->
                         if (delta > 0L) {
-                            HapticFeedbackHelper.success(appContext)
+                            HapticFeedbackHelper.bossVictory(appContext)
+                            SoundEffectsHelper.playLevelUp(appContext)
                             _uiState.update {
                                 it.copy(bannerMessage = "Battle Won vs ${battle.rivalName(uid)}! +$delta XP")
                             }
@@ -818,6 +860,23 @@ class QuestViewModel(
                 existingTopics = state.topicMasteries
             )
             res.onSuccess { summary ->
+                when {
+                    summary.bossDefeated -> {
+                        HapticFeedbackHelper.bossVictory(appContext)
+                        SoundEffectsHelper.playBossVictory(appContext)
+                    }
+                    summary.dailyChestUnlocked -> {
+                        HapticFeedbackHelper.dailyReward(appContext)
+                        SoundEffectsHelper.playDailyReward(appContext, RewardRarity.RARE)
+                    }
+                    summary.newLevel > summary.previousLevel -> {
+                        HapticFeedbackHelper.dailyReward(appContext)
+                        SoundEffectsHelper.playLevelUp(appContext)
+                    }
+                    summary.totalQuestions > 0 && summary.correctCount * 100 / summary.totalQuestions >= 70 -> {
+                        HapticFeedbackHelper.success(appContext)
+                    }
+                }
                 _uiState.update {
                     it.copy(
                         isGeneratingQuiz = false,
@@ -847,7 +906,8 @@ class QuestViewModel(
             _uiState.update { it.copy(isOpeningChest = true, bannerError = null) }
             val res = repository.claimDailyChest(state.profile)
             res.onSuccess { reward ->
-                HapticFeedbackHelper.success(appContext)
+                HapticFeedbackHelper.dailyReward(appContext)
+                SoundEffectsHelper.playDailyReward(appContext, reward.rarity)
                 _uiState.update { it.copy(isOpeningChest = false, chestReward = reward) }
             }.onFailure { err ->
                 _uiState.update {
@@ -863,10 +923,10 @@ class QuestViewModel(
     fun openLeaderboardWinnerCrate() {
         val state = _uiState.value
         if (state.isOpeningWinnerCrate) return
-        val rank = state.myLeaderboardRank
-        if (rank == null || rank !in 1..3) {
+        val rank = state.myLastWeekRank
+        if (rank == null || rank !in 1..3 || state.myLastWeekXp <= 0L) {
             _uiState.update {
-                it.copy(bannerError = "Reach Top 3 on the Weekly Leaderboard to claim a Winner Crate!")
+                it.copy(bannerError = "Finish Top 3 after the week ends to unlock a Winner Crate!")
             }
             return
         }
@@ -874,7 +934,9 @@ class QuestViewModel(
             _uiState.update { it.copy(isOpeningWinnerCrate = true, bannerError = null) }
             val res = repository.claimLeaderboardWinnerCrate(rank, state.profile)
             res.onSuccess { reward ->
-                HapticFeedbackHelper.success(appContext)
+                val isHighRarity = reward.rarity == RewardRarity.LEGENDARY || reward.rarity == RewardRarity.EPIC
+                HapticFeedbackHelper.crateOpen(appContext, highRarity = isHighRarity)
+                SoundEffectsHelper.playCrateOpen(appContext, reward.rarity)
                 _uiState.update {
                     it.copy(
                         isOpeningWinnerCrate = false,
@@ -1429,6 +1491,12 @@ class QuestViewModel(
         HapticFeedbackHelper.setEnabled(appContext, enabled)
         _uiState.update { it.copy(hapticsEnabled = enabled) }
         if (enabled) HapticFeedbackHelper.tap(appContext)
+    }
+
+    fun setSoundEffectsEnabled(enabled: Boolean) {
+        SoundEffectsHelper.setEnabled(appContext, enabled)
+        _uiState.update { it.copy(soundEffectsEnabled = enabled) }
+        if (enabled) SoundEffectsHelper.playPreviewChime(appContext)
     }
 
     fun setDailyReminder(enabled: Boolean, hour: Int = _uiState.value.reminderHour, minute: Int = _uiState.value.reminderMinute) {

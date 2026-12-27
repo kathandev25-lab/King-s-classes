@@ -8,6 +8,8 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -73,6 +75,7 @@ import com.example.ui.components.pulsingAccentBorder
 import com.example.ui.theme.HeartCrimson
 import com.example.ui.theme.StreakFlame
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun HomeScreen(
     state: QuestUiState,
@@ -136,15 +139,15 @@ fun HomeScreen(
 
         // 2. Live Status Pills (Streak, Hearts, Coins)
         item {
-            Row(
+            FlowRow(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 StatPill(Icons.Rounded.LocalFireDepartment, "${profile.currentStreak}d", StreakFlame)
                 val maxHearts = if (profile.isMasterMode) GameCatalog.MASTER_MAX_HEARTS else GameCatalog.MAX_HEARTS
                 StatPill(Icons.Rounded.Favorite, "${profile.hearts}/$maxHearts", HeartCrimson)
                 StatPill(Icons.Rounded.MonetizationOn, GameCatalog.formatCompactCoins(profile.coins), MaterialTheme.colorScheme.tertiary)
-                Spacer(Modifier.weight(1f))
                 StatPill(Icons.Rounded.TrendingUp, "${profile.totalXp} XP", MaterialTheme.colorScheme.primary)
             }
         }
@@ -160,17 +163,22 @@ fun HomeScreen(
                 Column(modifier = Modifier.padding(16.dp)) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Text(
                             text = "Level ${profile.level} Progress",
-                            style = MaterialTheme.typography.titleSmall
+                            style = MaterialTheme.typography.titleSmall,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f)
                         )
                         Text(
                             text = if (profile.level >= GameCatalog.MAX_LEVEL) "MAX · King" else "$xpInto / $xpNeeded XP",
                             style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            softWrap = false
                         )
                     }
                     Spacer(Modifier.height(10.dp))
@@ -443,14 +451,22 @@ fun HomeScreen(
                 Column(modifier = Modifier.padding(16.dp)) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Text("Weekly XP Activity", style = MaterialTheme.typography.titleMedium)
+                        Text(
+                            "Weekly XP Activity",
+                            style = MaterialTheme.typography.titleMedium,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f)
+                        )
                         Text(
                             "Full Stats",
                             style = MaterialTheme.typography.labelLarge,
-                            color = MaterialTheme.colorScheme.primary
+                            color = MaterialTheme.colorScheme.primary,
+                            maxLines = 1,
+                            softWrap = false
                         )
                     }
                     Spacer(Modifier.height(14.dp))
@@ -488,10 +504,11 @@ fun HomeScreen(
                 ) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Row(
+                            modifier = Modifier.weight(1f),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
@@ -501,20 +518,32 @@ fun HomeScreen(
                                 tint = MaterialTheme.colorScheme.primary,
                                 modifier = Modifier.size(22.dp)
                             )
-                            Text("Weekly Leaderboard", style = MaterialTheme.typography.titleMedium)
+                            Text(
+                                "Weekly Leaderboard",
+                                style = MaterialTheme.typography.titleMedium,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
                         }
                         Text(
                             text = if (state.eligibleWinnerCrateTier != null) "Claim Crate!" else "View All",
                             style = MaterialTheme.typography.labelLarge,
                             color = if (state.eligibleWinnerCrateTier != null) MaterialTheme.colorScheme.tertiary
-                            else MaterialTheme.colorScheme.primary
+                            else MaterialTheme.colorScheme.primary,
+                            maxLines = 1,
+                            softWrap = false
                         )
                     }
 
                     Text(
-                        text = "Top 3 win bonus XP, coins & a Winner Crate every week!",
+                        text = if (state.eligibleWinnerCrateTier != null) {
+                            "Last week finished! Claim your #${state.eligibleWinnerCrateTier!!.rank} Winner Crate now."
+                        } else {
+                            "Resets Mondays · Top 3 earn a Winner Crate after the week ends!"
+                        },
                         style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                        color = if (state.eligibleWinnerCrateTier != null) MaterialTheme.colorScheme.tertiary
+                        else MaterialTheme.colorScheme.onSurfaceVariant
                     )
 
                     if (topEntries.isEmpty()) {
@@ -575,10 +604,12 @@ fun HomeScreen(
                                         )
                                     }
                                     Text(
-                                        text = "${entry.weeklyXp} XP",
+                                        text = "${entry.effectiveWeeklyXp(state.currentWeekKey)} XP",
                                         style = MaterialTheme.typography.labelLarge,
                                         fontWeight = FontWeight.Bold,
-                                        color = MaterialTheme.colorScheme.primary
+                                        color = MaterialTheme.colorScheme.primary,
+                                        maxLines = 1,
+                                        softWrap = false
                                     )
                                 }
                             }
@@ -625,7 +656,9 @@ fun HomeScreen(
                     Text(
                         "View",
                         style = MaterialTheme.typography.labelLarge,
-                        color = MaterialTheme.colorScheme.primary
+                        color = MaterialTheme.colorScheme.primary,
+                        maxLines = 1,
+                        softWrap = false
                     )
                 }
             }

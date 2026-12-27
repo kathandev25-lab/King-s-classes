@@ -42,6 +42,8 @@ service cloud.firestore {
         data.get('savedNormalCoins', 0) is int && data.get('savedNormalCoins', 0) >= 0 && data.get('savedNormalCoins', 0) <= 10000000 &&
         data.get('masterHeartsDateKey', '') is string && data.get('masterHeartsDateKey', '').size() <= 20 &&
         data.get('lastLeaderboardRewardWeek', '') is string && data.get('lastLeaderboardRewardWeek', '').size() <= 20 &&
+        data.get('weeklyXp', 0) is int && data.get('weeklyXp', 0) >= 0 && data.get('weeklyXp', 0) <= 10000000 &&
+        data.get('weeklyXpWeekKey', '') is string && data.get('weeklyXpWeekKey', '').size() <= 20 &&
         data.get('dailyQuestDate', '') is string && data.get('dailyQuestDate', '').size() <= 20 &&
         data.get('dailyQuestDone', false) is bool &&
         data.get('dailyChestClaimedDate', '') is string && data.get('dailyChestClaimedDate', '').size() <= 20 &&
@@ -58,7 +60,7 @@ service cloud.firestore {
         data.get('totalLearningSeconds', 0) is int && data.get('totalLearningSeconds', 0) >= 0 &&
         data.get('bossesDefeated', 0) is int && data.get('bossesDefeated', 0) >= 0 &&
         data.get('avatarGender', 'BOY') in ['BOY', 'GIRL'] &&
-        (!('unlockedAchievements' in data) || isStringListBounded(data.unlockedAchievements, 50)) &&
+        (!('unlockedAchievements' in data) || isStringListBounded(data.unlockedAchievements, 100)) &&
         (!('ownedCosmetics' in data) || isStringListBounded(data.ownedCosmetics, 100)) &&
         (!('streakHistory' in data) || isStringListBounded(data.streakHistory, 366)) &&
         (!('lastHeartRefillAt' in data) || isValidTimestamp(data.lastHeartRefillAt)) &&
@@ -151,6 +153,9 @@ service cloud.firestore {
       return data.userId == userId &&
         isStringBounded(data.displayName, 1, 60) &&
         data.weeklyXp is int && data.weeklyXp >= 0 && data.weeklyXp <= 10000000 &&
+        (!('weekKey' in data) || isStringBounded(data.weekKey, 0, 20)) &&
+        (!('lastWeekXp' in data) || (data.lastWeekXp is int && data.lastWeekXp >= 0 && data.lastWeekXp <= 10000000)) &&
+        (!('lastWeekKey' in data) || isStringBounded(data.lastWeekKey, 0, 20)) &&
         data.level is int && data.level >= 1 && data.level <= 200 &&
         data.currentStreak is int && data.currentStreak >= 0 && data.currentStreak <= 5000 &&
         data.get('avatarGender', 'BOY') in ['BOY', 'GIRL'] &&
@@ -252,7 +257,7 @@ service cloud.firestore {
           'difficultyPref', 'darkModePref', 'profilePublic', 'aiCallsToday', 'aiCallsDateKey',
           'extraCallPurchasedDateKey', 'isMasterMode',
           'savedNormalHearts', 'savedNormalCoins', 'masterHeartsDateKey',
-          'lastLeaderboardRewardWeek',
+          'lastLeaderboardRewardWeek', 'weeklyXp', 'weeklyXpWeekKey',
           'totalQuizzesCompleted',
           'totalQuestionsAnswered', 'totalCorrectAnswers', 'totalLearningSeconds',
           'bossesDefeated', 'unlockedAchievements', 'avatarGender', 'equippedSkin', 'equippedHair',
@@ -273,7 +278,7 @@ service cloud.firestore {
           'difficultyPref', 'darkModePref', 'profilePublic', 'aiCallsToday', 'aiCallsDateKey',
           'extraCallPurchasedDateKey', 'isMasterMode',
           'savedNormalHearts', 'savedNormalCoins', 'masterHeartsDateKey',
-          'lastLeaderboardRewardWeek',
+          'lastLeaderboardRewardWeek', 'weeklyXp', 'weeklyXpWeekKey',
           'totalQuizzesCompleted',
           'totalQuestionsAnswered', 'totalCorrectAnswers', 'totalLearningSeconds',
           'bossesDefeated', 'unlockedAchievements', 'avatarGender', 'equippedSkin', 'equippedHair',
@@ -423,7 +428,8 @@ service cloud.firestore {
       allow create: if isValidId(userId) && isOwner(userId) &&
         incoming().keys().hasAll(['userId', 'displayName', 'weeklyXp', 'level', 'currentStreak', 'updatedAt']) &&
         incoming().keys().hasOnly([
-          'userId', 'displayName', 'weeklyXp', 'level', 'currentStreak',
+          'userId', 'displayName', 'weeklyXp', 'weekKey', 'lastWeekXp', 'lastWeekKey',
+          'level', 'currentStreak',
           'avatarGender', 'equippedOutfit', 'equippedAccessory', 'equippedBackground', 'updatedAt'
         ]) &&
         isValidLeaderboardEntry(incoming(), userId);
@@ -431,7 +437,8 @@ service cloud.firestore {
         isValidLeaderboardEntry(incoming(), userId) &&
         incoming().userId == existing().userId &&
         incoming().diff(existing()).affectedKeys().hasOnly([
-          'displayName', 'weeklyXp', 'level', 'currentStreak',
+          'displayName', 'weeklyXp', 'weekKey', 'lastWeekXp', 'lastWeekKey',
+          'level', 'currentStreak',
           'avatarGender', 'equippedOutfit', 'equippedAccessory', 'equippedBackground', 'updatedAt'
         ]);
       allow delete: if isValidId(userId) && isOwner(userId);

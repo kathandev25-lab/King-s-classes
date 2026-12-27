@@ -153,7 +153,7 @@ fun SkillTreeScreen(
                     FilterChip(
                         selected = activeDoc?.id == doc.id,
                         onClick = { onSelectDoc(doc.id) },
-                        label = { Text(doc.title.take(22)) }
+                        label = { Text(doc.title.take(22), maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis) }
                     )
                 }
             }
@@ -210,15 +210,15 @@ fun SkillTreeScreen(
             val unlocked = idx <= 1 || (prevMastery?.attempts ?: 0L) >= 1L
             val offsetDp = when (idx % 4) {
                 0 -> 0.dp
-                1 -> 58.dp
+                1 -> 44.dp
                 2 -> 0.dp
-                else -> (-58).dp
+                else -> (-44).dp
             }
             val nextOffsetDp = when ((idx + 1) % 4) {
                 0 -> 0.dp
-                1 -> 58.dp
+                1 -> 44.dp
                 2 -> 0.dp
-                else -> (-58).dp
+                else -> (-44).dp
             }
             val stageColor = when {
                 !unlocked -> StageLocked
@@ -234,7 +234,7 @@ fun SkillTreeScreen(
                     Box(
                         modifier = Modifier
                             .offset(x = offsetDp)
-                            .width(200.dp)
+                            .width(184.dp)
                             .clickable { inspectedNode = topic to mastery }
                             .testTag("skill_node_$idx"),
                         contentAlignment = Alignment.Center
@@ -291,7 +291,10 @@ fun SkillTreeScreen(
                                     Text(
                                         text = if (!unlocked) "Locked" else "${stage.label} · ${mastery?.masteryPercent ?: 0}%",
                                         style = MaterialTheme.typography.labelSmall,
-                                        color = stageColor
+                                        color = stageColor,
+                                        maxLines = 1,
+                                        softWrap = false,
+                                        overflow = TextOverflow.Ellipsis
                                     )
                                 }
                             }

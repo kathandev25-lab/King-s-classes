@@ -55,6 +55,7 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -71,6 +72,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.R
 import com.example.data.ActiveQuiz
@@ -89,6 +91,7 @@ import com.example.ui.components.VictoryPopIn
 import com.example.ui.theme.HeartCrimson
 import com.example.ui.theme.StreakFlame
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun QuizAndBossScreen(
     quiz: ActiveQuiz,
@@ -108,11 +111,11 @@ fun QuizAndBossScreen(
     var localHearts by remember(quiz.sessionId) { mutableIntStateOf(hearts.toInt()) }
     val results = remember(quiz.sessionId) { mutableStateMapOf<String, Boolean>() }
 
-    // Matching question state
+    // Matching question state (keyed strictly by pair index so identical text never collides)
     val q = quiz.questions[index]
-    val shuffledRight = remember(q.id) { q.matchPairs.map { it.right }.shuffled() }
-    var activeLeft by remember(q.id) { mutableStateOf<String?>(null) }
-    val matchedMap = remember(q.id) { mutableStateMapOf<String, String>() }
+    val shuffledRightIndices = remember(q.id) { q.matchPairs.indices.toList().shuffled() }
+    var activeLeftIndex by remember(q.id) { mutableStateOf<Int?>(if (q.matchPairs.isNotEmpty()) 0 else null) }
+    val matchedMap = remember(q.id) { mutableStateMapOf<Int, Int>() } // leftIndex -> rightIndex
 
     val isBoss = quiz.mode == QuizMode.BOSS_BATTLE
     val correctSoFar = results.values.count { it }
@@ -142,7 +145,12 @@ fun QuizAndBossScreen(
             if (keyWords.isEmpty()) typedAnswer.trim().length >= 3
             else userWords.intersect(keyWords).size >= maxOf(1, (keyWords.size + 1) / 3)
         }
-        QuestionType.MATCHING -> q.matchPairs.all { matchedMap[it.left] == it.right }
+        QuestionType.MATCHING -> q.matchPairs.indices.all { leftIdx ->
+            val pickedRightIdx = matchedMap[leftIdx] ?: return@all false
+            val pickedText = q.matchPairs.getOrNull(pickedRightIdx)?.right?.trim().orEmpty()
+            val expectedText = q.matchPairs.getOrNull(leftIdx)?.right?.trim().orEmpty()
+            pickedRightIdx == leftIdx || (expectedText.isNotEmpty() && pickedText.equals(expectedText, ignoreCase = true))
+        }
     }
 
     Column(
@@ -215,7 +223,13 @@ fun QuizAndBossScreen(
                             contentScale = ContentScale.Crop
                         )
                         Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                            Text(quiz.bossName, style = MaterialTheme.typography.titleMedium, color = Color.White)
+                            Text(
+                                quiz.bossName,
+                                style = MaterialTheme.typography.titleMedium,
+                                color = Color.White,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis
+                            )
                             LinearProgressIndicator(
                                 progress = { bossHpFraction },
                                 modifier = Modifier.fillMaxWidth().height(12.dp).clip(RoundedCornerShape(999.dp)),
@@ -242,12 +256,17 @@ fun QuizAndBossScreen(
             ) { _ ->
                 Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     // Question meta chips
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
                         Surface(color = MaterialTheme.colorScheme.primaryContainer, shape = RoundedCornerShape(999.dp)) {
                             Text(
                                 "Q${index + 1}/${quiz.questions.size}",
                                 style = MaterialTheme.typography.labelSmall,
                                 color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                maxLines = 1,
+                                softWrap = false,
                                 modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
                             )
                         }
@@ -256,6 +275,8 @@ fun QuizAndBossScreen(
                                 q.difficulty.label,
                                 style = MaterialTheme.typography.labelSmall,
                                 color = MaterialTheme.colorScheme.onSecondaryContainer,
+                                maxLines = 1,
+                                softWrap = false,
                                 modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
                             )
                         }
@@ -264,6 +285,8 @@ fun QuizAndBossScreen(
                                 q.type.label,
                                 style = MaterialTheme.typography.labelSmall,
                                 color = MaterialTheme.colorScheme.onTertiaryContainer,
+                                maxLines = 1,
+                                softWrap = false,
                                 modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
                             )
                         }
@@ -339,43 +362,85 @@ fun QuizAndBossScreen(
 
                 QuestionType.MATCHING -> {
                     Text(
-                        "Tap a term on the left, then tap its matching definition on the right.",
+                        "Tap a term, then pick its matching answer below. Tap a matched term again to clear it.",
                         style = MaterialTheme.typography.bodySmall,
                         color = if (isBoss) Color.White.copy(alpha = 0.7f) else MaterialTheme.colorScheme.onSurfaceVariant
                     )
                     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        q.matchPairs.forEach { pair ->
-                            val isActive = activeLeft == pair.left
-                            val pairedRight = matchedMap[pair.left]
+                        q.matchPairs.forEachIndexed { leftIdx, pair ->
+                            val isActive = !submitted && activeLeftIndex == leftIdx
+                            val pairedRightIdx = matchedMap[leftIdx]
+                            val pairedRightText = pairedRightIdx?.let { q.matchPairs.getOrNull(it)?.right }
+                            val pairCorrect = submitted && pairedRightIdx != null && (
+                                pairedRightIdx == leftIdx ||
+                                    pairedRightText?.trim().equals(pair.right.trim(), ignoreCase = true)
+                                )
+                            val rowBg = when {
+                                submitted && pairCorrect -> Color(0xFF059669).copy(alpha = 0.18f)
+                                submitted && !pairCorrect -> HeartCrimson.copy(alpha = 0.18f)
+                                isActive -> MaterialTheme.colorScheme.primaryContainer
+                                isBoss -> Color(0xFF1A2242)
+                                else -> MaterialTheme.colorScheme.surface
+                            }
+                            val rowBorder = when {
+                                submitted && pairCorrect -> Color(0xFF10B981)
+                                submitted && !pairCorrect -> HeartCrimson
+                                isActive -> MaterialTheme.colorScheme.primary
+                                else -> MaterialTheme.colorScheme.outline.copy(alpha = 0.4f)
+                            }
                             Surface(
-                                color = if (isActive) MaterialTheme.colorScheme.primaryContainer else if (isBoss) Color(0xFF1A2242) else MaterialTheme.colorScheme.surface,
+                                color = rowBg,
                                 shape = RoundedCornerShape(14.dp),
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .border(1.5.dp, if (isActive) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline.copy(alpha = 0.4f), RoundedCornerShape(14.dp))
-                                    .clickable(enabled = !submitted) { activeLeft = pair.left }
+                                    .border(1.5.dp, rowBorder, RoundedCornerShape(14.dp))
+                                    .clip(RoundedCornerShape(14.dp))
+                                    .clickable(enabled = !submitted) {
+                                        if (activeLeftIndex == leftIdx && pairedRightIdx != null) {
+                                            matchedMap.remove(leftIdx)
+                                        }
+                                        activeLeftIndex = leftIdx
+                                    }
                             ) {
-                                Column(modifier = Modifier.padding(12.dp)) {
+                                Column(
+                                    modifier = Modifier.padding(12.dp),
+                                    verticalArrangement = Arrangement.spacedBy(2.dp)
+                                ) {
                                     Text(
                                         pair.left,
                                         style = MaterialTheme.typography.titleSmall,
                                         color = if (isBoss) Color.White else MaterialTheme.colorScheme.onSurface
                                     )
-                                    if (pairedRight != null) {
-                                        Text("→ $pairedRight", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary)
+                                    if (pairedRightText != null) {
+                                        Text(
+                                            "→ $pairedRightText",
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = when {
+                                                submitted && pairCorrect -> Color(0xFF10B981)
+                                                submitted && !pairCorrect -> HeartCrimson
+                                                else -> MaterialTheme.colorScheme.primary
+                                            }
+                                        )
+                                    }
+                                    if (submitted && !pairCorrect) {
+                                        Text(
+                                            "Correct: ${pair.right}",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = Color(0xFF10B981)
+                                        )
                                     }
                                 }
                             }
                         }
                         Spacer(Modifier.height(4.dp))
                         FlowOptionsRow(
-                            items = shuffledRight,
-                            usedItems = matchedMap.values.toSet(),
-                            enabled = !submitted && activeLeft != null,
-                            onPick = { chosen ->
-                                activeLeft?.let { leftKey ->
-                                    matchedMap[leftKey] = chosen
-                                    activeLeft = q.matchPairs.firstOrNull { it.left !in matchedMap }?.left
+                            items = shuffledRightIndices.map { rightIdx -> rightIdx to q.matchPairs[rightIdx].right },
+                            usedIds = matchedMap.values.toSet(),
+                            enabled = !submitted && activeLeftIndex != null,
+                            onPick = { chosenRightIdx ->
+                                activeLeftIndex?.let { leftIdx ->
+                                    matchedMap[leftIdx] = chosenRightIdx
+                                    activeLeftIndex = q.matchPairs.indices.firstOrNull { it !in matchedMap }
                                 }
                             }
                         )
@@ -502,23 +567,31 @@ fun QuizAndBossScreen(
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun FlowOptionsRow(
-    items: List<String>,
-    usedItems: Set<String>,
+    items: List<Pair<Int, String>>,
+    usedIds: Set<Int>,
     enabled: Boolean,
-    onPick: (String) -> Unit
+    onPick: (Int) -> Unit
 ) {
     FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        items.forEach { option ->
-            val used = option in usedItems
+        items.forEach { (id, label) ->
+            val used = id in usedIds
             Surface(
                 color = if (used) MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.4f) else MaterialTheme.colorScheme.secondaryContainer,
                 shape = RoundedCornerShape(12.dp),
-                modifier = Modifier.clickable(enabled = enabled && !used) { onPick(option) }
+                modifier = Modifier
+                    .minimumInteractiveComponentSize()
+                    .clip(RoundedCornerShape(12.dp))
+                    .clickable(enabled = enabled && !used) { onPick(id) }
             ) {
                 Text(
-                    option,
+                    label,
                     style = MaterialTheme.typography.bodySmall,
-                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
+                    color = if (used) {
+                        MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f)
+                    } else {
+                        MaterialTheme.colorScheme.onSecondaryContainer
+                    },
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp)
                 )
             }
         }

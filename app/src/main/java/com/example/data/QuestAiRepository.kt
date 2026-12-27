@@ -151,8 +151,8 @@ class QuestAiRepository(
     private val quizSchema by lazy {
         val pairSchema = Schema.obj(
             properties = mapOf(
-                "left" to Schema.string(description = "Term or concept"),
-                "right" to Schema.string(description = "Matching definition or value")
+                "left" to Schema.string(description = "Unique term or concept (never repeated in other pairs)"),
+                "right" to Schema.string(description = "Unique matching definition, builder, date, unit, or fact (strictly 1-to-1; never repeated across pairs)")
             )
         )
         val questionSchema = Schema.obj(
@@ -176,7 +176,7 @@ class QuestAiRepository(
                 ),
                 "matchPairs" to Schema.array(
                     items = pairSchema,
-                    description = "3 to 4 important concept-to-definition/unit/effect pairs ONLY for MATCHING questions, otherwise empty array"
+                    description = "3 to 4 strictly 1-to-1 concept-to-definition/unit/effect pairs with ALL unique left values and ALL unique right values (ONLY for MATCHING questions, otherwise empty array)"
                 ),
                 "hint" to Schema.string(description = "Helpful conceptual hint without giving away the answer"),
                 "explanation" to Schema.string(description = "Clear exam-style explanation justifying why the answer is correct (and key takeaway) using only facts present in the PDF"),
@@ -770,7 +770,7 @@ class QuestAiRepository(
             appendLine("- For MULTIPLE_CHOICE: provide exactly 4 distinct options of similar length/tone drawn ONLY from concepts/names/values inside the PDF excerpts; set correctAnswer to the EXACT text of the right option.")
             appendLine("- For TRUE_FALSE: test a meaningful factual/conceptual statement from the PDF (set options to [\"True\", \"False\"] and correctAnswer to \"True\" or \"False\").")
             appendLine("- For FILL_BLANK: include \"____\" in prompt and blank out an important term, name, date, formula component, unit, or value from the PDF.")
-            appendLine("- For MATCHING: include 3 or 4 pairs strictly from the PDF excerpts and leave options empty.")
+            appendLine("- For MATCHING: include 3 or 4 strictly 1-to-1 pairs strictly from the PDF excerpts and leave options empty. EVERY left item AND EVERY right item MUST be completely unique—NEVER repeat the same right-side answer across pairs (for example, do not match multiple monuments to the same city; match each to its own unique builder, date, style, material, or fact instead). If the PDF cannot support at least 3 distinct 1-to-1 pairs, use MULTIPLE_CHOICE or SHORT_ANSWER instead.")
             appendLine("- For SHORT_ANSWER: ask a concise exam question and put a crisp marking-scheme answer strictly from the PDF in correctAnswer.")
             appendLine("- Spread questions across different excerpts/sections of the PDF.")
             appendLine("- Provide a helpful hint, a clear exam-ready explanation, and cite the document title + section/excerpt in sourceRef.")
@@ -885,6 +885,8 @@ class QuestAiRepository(
                 }
             }.distinct()
 
+            val seenLeft = mutableSetOf<String>()
+            val seenRight = mutableSetOf<String>()
             var pairs = buildList {
                 val pArr = obj.optJSONArray("matchPairs")
                 if (pArr != null) {
@@ -892,14 +894,30 @@ class QuestAiRepository(
                         val pObj = pArr.optJSONObject(j) ?: continue
                         val left = pObj.optString("left").trim()
                         val right = pObj.optString("right").trim()
-                        if (left.isNotBlank() && right.isNotBlank()) add(MatchingPair(left, right))
+                        val normLeft = left.lowercase().replace(Regex("\\s+"), " ")
+                        val normRight = right.lowercase().replace(Regex("\\s+"), " ")
+                        if (
+                            left.isNotBlank() &&
+                            right.isNotBlank() &&
+                            normLeft != normRight &&
+                            normLeft !in seenLeft &&
+                            normRight !in seenRight
+                        ) {
+                            seenLeft.add(normLeft)
+                            seenRight.add(normRight)
+                            add(MatchingPair(left, right))
+                        }
                     }
                 }
             }
 
             val correct = obj.optString("correctAnswer").trim()
+            if (type == QuestionType.MATCHING && pairs.size < 2 && options.size < 2 && correct.isBlank()) {
+                continue
+            }
             val finalType = when {
-                type == QuestionType.MATCHING && pairs.size < 2 -> QuestionType.MULTIPLE_CHOICE
+                type == QuestionType.MATCHING && pairs.size < 2 && options.size >= 2 -> QuestionType.MULTIPLE_CHOICE
+                type == QuestionType.MATCHING && pairs.size < 2 -> QuestionType.SHORT_ANSWER
                 type == QuestionType.MULTIPLE_CHOICE && options.size < 2 -> QuestionType.SHORT_ANSWER
                 else -> type
             }

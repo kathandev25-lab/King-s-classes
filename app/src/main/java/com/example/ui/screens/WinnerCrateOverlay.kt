@@ -48,6 +48,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import com.example.R
+import com.example.data.DateUtils
 import com.example.data.LeaderboardRewardTier
 import com.example.data.WinnerCrateReward
 import com.example.ui.components.ConfettiBurstOverlay
@@ -125,7 +126,7 @@ fun WinnerCrateOverlay(
                         val labelRank = reward?.rank ?: tier?.rank ?: 1
                         val labelTitle = reward?.tierTitle ?: tier?.title ?: "Champion"
                         Text(
-                            text = "#$labelRank $labelTitle Reward",
+                            text = "${DateUtils.previousWeekShortLabel()} · #$labelRank $labelTitle",
                             style = MaterialTheme.typography.labelLarge,
                             fontWeight = FontWeight.Bold,
                             color = rankTint

@@ -663,6 +663,7 @@ private fun QuestLearnAuthenticatedApp(
                                             onUnlockMasterMode = viewModel::unlockMasterMode,
                                             onDisableMasterMode = viewModel::disableMasterMode,
                                             onToggleHaptics = viewModel::setHapticsEnabled,
+                                            onToggleSoundEffects = viewModel::setSoundEffectsEnabled,
                                             onSetBattleAlerts = viewModel::setBattleAlertsEnabled,
                                             onSetDailyReminder = viewModel::setDailyReminder,
                                             onSendTestReminder = viewModel::sendTestReminder,

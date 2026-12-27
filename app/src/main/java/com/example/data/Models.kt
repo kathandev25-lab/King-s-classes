@@ -123,6 +123,8 @@ data class UserProfile(
     val savedNormalCoins: Long = 0L,
     val masterHeartsDateKey: String = "",
     val lastLeaderboardRewardWeek: String = "",
+    val weeklyXp: Long = 0L,
+    val weeklyXpWeekKey: String = "",
     val totalQuizzesCompleted: Long = 0L,
     val totalQuestionsAnswered: Long = 0L,
     val totalCorrectAnswers: Long = 0L,
@@ -242,6 +244,9 @@ data class LeaderboardEntry(
     val userId: String = "",
     val displayName: String = "",
     val weeklyXp: Long = 0L,
+    val weekKey: String = "",
+    val lastWeekXp: Long = 0L,
+    val lastWeekKey: String = "",
     val level: Long = 1L,
     val currentStreak: Long = 0L,
     val avatarGender: String = "BOY",
@@ -249,7 +254,16 @@ data class LeaderboardEntry(
     val equippedAccessory: String = "acc_none",
     val equippedBackground: String = "bg_twilight",
     @ServerTimestamp val updatedAt: Timestamp? = null
-)
+) {
+    fun effectiveWeeklyXp(currentWeekKey: String): Long =
+        if (weekKey == currentWeekKey) weeklyXp else 0L
+
+    fun finalXpForWeek(targetWeekKey: String): Long = when {
+        weekKey == targetWeekKey -> weeklyXp
+        lastWeekKey == targetWeekKey -> lastWeekXp
+        else -> 0L
+    }
+}
 
 @Keep
 @IgnoreExtraProperties
@@ -724,69 +738,100 @@ object GameCatalog {
         "Kathan The King"
 
     val ACHIEVEMENTS = listOf(
-        // Quizzes Completed (1-7)
+        // Quizzes Completed (1-11)
         AchievementDef("first_quiz", "First Quest", "Complete your first quiz.", RewardRarity.COMMON, "flag", "1 quiz"),
         AchievementDef("quizzes_5", "Quiz Starter", "Complete 5 quizzes.", RewardRarity.COMMON, "flag", "5 quizzes"),
         AchievementDef("quizzes_10", "Regular Challenger", "Complete 10 quizzes.", RewardRarity.RARE, "flag", "10 quizzes"),
+        AchievementDef("quizzes_15", "Momentum Builder", "Complete 15 quizzes.", RewardRarity.RARE, "flag", "15 quizzes"),
         AchievementDef("quizzes_25", "Seasoned Student", "Complete 25 quizzes.", RewardRarity.RARE, "medal", "25 quizzes"),
         AchievementDef("quizzes_50", "Half-Century Hero", "Complete 50 quizzes.", RewardRarity.EPIC, "medal", "50 quizzes"),
+        AchievementDef("quizzes_75", "Dedicated Ace", "Complete 75 quizzes.", RewardRarity.EPIC, "medal", "75 quizzes"),
         AchievementDef("dedicated_100", "Dedicated Learner", "Complete 100 quizzes.", RewardRarity.LEGENDARY, "medal", "100 quizzes"),
+        AchievementDef("quizzes_150", "Relentless Scholar", "Complete 150 quizzes.", RewardRarity.LEGENDARY, "trophy", "150 quizzes"),
         AchievementDef("quizzes_250", "Exam Marathoner", "Complete 250 quizzes.", RewardRarity.LEGENDARY, "trophy", "250 quizzes"),
-        // Accuracy & Perfection (8)
+        AchievementDef("quizzes_500", "Eternal Student", "Complete 500 quizzes.", RewardRarity.LEGENDARY, "crown", "500 quizzes"),
+        // Accuracy & Perfection (12)
         AchievementDef("perfect_score", "Flawless Mind", "Score 100% on any quiz.", RewardRarity.RARE, "stars", "100% score"),
-        // Streaks (9-15)
+        // Streaks (13-22)
         AchievementDef("streak_3", "Three-Day Spark", "Study for 3 consecutive days.", RewardRarity.COMMON, "flame", "3-day streak"),
+        AchievementDef("streak_5", "High Five Streak", "Study for 5 consecutive days.", RewardRarity.COMMON, "flame", "5-day streak"),
         AchievementDef("streak_7", "Seven-Day Flame", "Study for 7 consecutive days.", RewardRarity.RARE, "flame", "7-day streak"),
         AchievementDef("streak_14", "Fortnight Focus", "Study for 14 consecutive days.", RewardRarity.RARE, "flame", "14-day streak"),
+        AchievementDef("streak_21", "Habit Formed", "Study for 21 consecutive days.", RewardRarity.EPIC, "flame", "21-day streak"),
         AchievementDef("streak_30", "Monthly Scholar", "Study for 30 consecutive days.", RewardRarity.EPIC, "flame", "30-day streak"),
         AchievementDef("streak_60", "Iron Discipline", "Study for 60 consecutive days.", RewardRarity.EPIC, "flame", "60-day streak"),
         AchievementDef("streak_100", "Century Streak", "Study for 100 consecutive days.", RewardRarity.LEGENDARY, "crown", "100-day streak"),
+        AchievementDef("streak_180", "Half-Year Flame", "Study for 180 consecutive days.", RewardRarity.LEGENDARY, "crown", "180-day streak"),
         AchievementDef("streak_365", "Immortal Streak", "Study for 365 consecutive days.", RewardRarity.LEGENDARY, "crown", "365-day streak"),
-        // Study PDFs (16-20)
+        // Study PDFs (23-27)
         AchievementDef("bookworm_1", "First Scroll", "Upload your first study PDF.", RewardRarity.COMMON, "book", "1 PDF"),
         AchievementDef("bookworm_3", "Chapter Builder", "Upload 3 study PDFs.", RewardRarity.COMMON, "book", "3 PDFs"),
         AchievementDef("bookworm", "Bookworm", "Upload 5 study PDFs.", RewardRarity.RARE, "book", "5 PDFs"),
         AchievementDef("bookworm_10", "Library Keeper", "Upload 10 study PDFs.", RewardRarity.EPIC, "book", "10 PDFs"),
         AchievementDef("bookworm_20", "Grand Archivist", "Upload 20 study PDFs.", RewardRarity.LEGENDARY, "book", "20 PDFs"),
-        // Topics Explored (21-23)
+        // Topics Explored (28-30)
         AchievementDef("explorer", "Topic Explorer", "Practice 5 different topics.", RewardRarity.COMMON, "compass", "5 topics"),
         AchievementDef("explorer_15", "Syllabus Scout", "Practice 15 different topics.", RewardRarity.RARE, "compass", "15 topics"),
         AchievementDef("explorer_30", "Broad Thinker", "Practice 30 different topics.", RewardRarity.EPIC, "compass", "30 topics"),
-        // Topics Mastered (24-26)
+        // Topics Mastered (31-33)
         AchievementDef("master_topic_1", "First Mastery", "Master 1 topic in Skill Tree.", RewardRarity.COMMON, "stars", "1 mastered"),
         AchievementDef("master_topic_5", "Skill Crafter", "Master 5 topics in Skill Tree.", RewardRarity.RARE, "stars", "5 mastered"),
         AchievementDef("master_topic_15", "Master Strategist", "Master 15 topics in Skill Tree.", RewardRarity.LEGENDARY, "crown", "15 mastered"),
-        // Boss Battles (27-30)
+        // Boss Battles (34-39)
         AchievementDef("boss_slayer", "Boss Slayer", "Defeat your first chapter boss.", RewardRarity.EPIC, "shield", "1 boss"),
         AchievementDef("boss_3", "King Challenger", "Defeat 3 chapter bosses.", RewardRarity.EPIC, "shield", "3 bosses"),
+        AchievementDef("boss_5", "Throne Contender", "Defeat 5 chapter bosses.", RewardRarity.EPIC, "shield", "5 bosses"),
         AchievementDef("boss_10", "Crown Breaker", "Defeat 10 chapter bosses.", RewardRarity.LEGENDARY, "shield", "10 bosses"),
         AchievementDef("boss_25", "Sovereign Slayer", "Defeat 25 chapter bosses.", RewardRarity.LEGENDARY, "crown", "25 bosses"),
-        // RPG Levels (31-36)
+        AchievementDef("boss_50", "Mythic Conqueror", "Defeat 50 chapter bosses.", RewardRarity.LEGENDARY, "crown", "50 bosses"),
+        // RPG Levels (40-45)
         AchievementDef("level_5", "Rising Expert", "Reach RPG Level 5.", RewardRarity.COMMON, "trophy", "Level 5"),
         AchievementDef("level_10", "Knowledge Master", "Reach RPG Level 10.", RewardRarity.RARE, "crown", "Level 10"),
         AchievementDef("level_20", "Veteran Strategist", "Reach RPG Level 20.", RewardRarity.EPIC, "trophy", "Level 20"),
         AchievementDef("level_30", "Grandmaster Mind", "Reach RPG Level 30.", RewardRarity.EPIC, "crown", "Level 30"),
         AchievementDef("level_40", "Archmage Scholar", "Reach RPG Level 40.", RewardRarity.LEGENDARY, "crown", "Level 40"),
         AchievementDef("level_50", "The King", "Reach maximum Level 50 (King).", RewardRarity.LEGENDARY, "crown", "Level 50"),
-        // Questions Answered (37-40)
+        // Questions Answered (46-52)
         AchievementDef("questions_50", "Curious Mind", "Answer 50 total questions.", RewardRarity.COMMON, "compass", "50 answers"),
+        AchievementDef("questions_100", "Century Thinker", "Answer 100 total questions.", RewardRarity.COMMON, "compass", "100 answers"),
         AchievementDef("questions_250", "Sharp Reflex", "Answer 250 total questions.", RewardRarity.RARE, "stars", "250 answers"),
         AchievementDef("questions_500", "Quiz Veteran", "Answer 500 total questions.", RewardRarity.EPIC, "medal", "500 answers"),
         AchievementDef("questions_1000", "Thousand Answers", "Answer 1,000 total questions.", RewardRarity.LEGENDARY, "trophy", "1,000 answers"),
-        // Correct Answers (41-42)
+        AchievementDef("questions_1500", "Unstoppable Brain", "Answer 1,500 total questions.", RewardRarity.LEGENDARY, "trophy", "1,500 answers"),
+        AchievementDef("questions_2500", "Oracle of Knowledge", "Answer 2,500 total questions.", RewardRarity.LEGENDARY, "crown", "2,500 answers"),
+        // Correct Answers (53-57)
+        AchievementDef("correct_50", "Quick Learner", "Get 50 correct answers.", RewardRarity.COMMON, "stars", "50 correct"),
         AchievementDef("correct_100", "Century Correct", "Get 100 correct answers.", RewardRarity.RARE, "stars", "100 correct"),
+        AchievementDef("correct_250", "Razor Focus", "Get 250 correct answers.", RewardRarity.EPIC, "stars", "250 correct"),
         AchievementDef("correct_500", "Precision Scholar", "Get 500 correct answers.", RewardRarity.LEGENDARY, "stars", "500 correct"),
-        // Total XP (43-45)
+        AchievementDef("correct_1000", "Grand Precision", "Get 1,000 correct answers.", RewardRarity.LEGENDARY, "crown", "1,000 correct"),
+        // Total XP (58-64)
+        AchievementDef("xp_500", "First Milestone", "Earn 500 total XP.", RewardRarity.COMMON, "trophy", "500 XP"),
         AchievementDef("xp_1000", "Rising Aura", "Earn 1,000 total XP.", RewardRarity.COMMON, "trophy", "1,000 XP"),
+        AchievementDef("xp_2500", "Bright Scholar", "Earn 2,500 total XP.", RewardRarity.RARE, "trophy", "2,500 XP"),
         AchievementDef("xp_5000", "Starlight Scholar", "Earn 5,000 total XP.", RewardRarity.EPIC, "trophy", "5,000 XP"),
+        AchievementDef("xp_10000", "Royal Aura", "Earn 10,000 total XP.", RewardRarity.EPIC, "crown", "10,000 XP"),
         AchievementDef("xp_20000", "Imperial XP", "Earn 20,000 total XP.", RewardRarity.LEGENDARY, "crown", "20,000 XP"),
-        // Cosmetics & Coins (46-49)
+        AchievementDef("xp_50000", "Legendary Sovereign", "Earn 50,000 total XP.", RewardRarity.LEGENDARY, "crown", "50,000 XP"),
+        // Study Time (65-67)
+        AchievementDef("study_30m", "Focused Half-Hour", "Study for 30 total minutes.", RewardRarity.COMMON, "compass", "30m studied"),
+        AchievementDef("study_2h", "Deep Work", "Study for 2 total hours.", RewardRarity.RARE, "book", "2h studied"),
+        AchievementDef("study_10h", "Iron Focus", "Study for 10 total hours.", RewardRarity.LEGENDARY, "crown", "10h studied"),
+        // Cosmetics & Coins (68-75)
         AchievementDef("collector_10", "Style Starter", "Own 10 avatar cosmetics.", RewardRarity.COMMON, "gem", "10 items"),
         AchievementDef("collector", "Grand Collector", "Own 15 avatar cosmetics.", RewardRarity.EPIC, "gem", "15 items"),
+        AchievementDef("collector_20", "Fashion Scholar", "Own 20 avatar cosmetics.", RewardRarity.EPIC, "gem", "20 items"),
         AchievementDef("collector_25", "Wardrobe Legend", "Own 25 avatar cosmetics.", RewardRarity.LEGENDARY, "gem", "25 items"),
+        AchievementDef("collector_30", "Royal Vault", "Own 30 avatar cosmetics.", RewardRarity.LEGENDARY, "crown", "30 items"),
+        AchievementDef("coins_200", "Smart Saver", "Hold 200 or more Quest Coins.", RewardRarity.COMMON, "gem", "200 coins"),
         AchievementDef("coins_500", "Coin Hoarder", "Hold 500 or more Quest Coins.", RewardRarity.RARE, "gem", "500 coins"),
-        // Social Battle (50)
-        AchievementDef("battle_victor", "Arena Victor", "Win a 1v1 Friend Battle.", RewardRarity.EPIC, "shield", "1 battle win")
+        AchievementDef("coins_1000", "Golden Vault", "Hold 1,000 or more Quest Coins.", RewardRarity.EPIC, "gem", "1,000 coins"),
+        AchievementDef("coins_2500", "Royal Treasurer", "Hold 2,500 or more Quest Coins.", RewardRarity.LEGENDARY, "crown", "2,500 coins"),
+        // Daily Chest, Weekly Leaderboard & Social Battles (76-80)
+        AchievementDef("chest_opener", "Treasure Hunter", "Open a Daily Mystery Chest.", RewardRarity.COMMON, "gem", "1 chest"),
+        AchievementDef("battle_victor", "Arena Victor", "Win a 1v1 Friend Battle.", RewardRarity.EPIC, "shield", "1 battle win"),
+        AchievementDef("lb_top3", "Podium Finish", "Claim a Top-3 Weekly Winner Crate.", RewardRarity.EPIC, "trophy", "Top 3 weekly"),
+        AchievementDef("lb_champion", "Weekly Champion", "Finish #1 and claim the Champion Crate.", RewardRarity.LEGENDARY, "crown", "#1 weekly")
     )
 
     val COSMETICS = listOf(
@@ -863,6 +908,63 @@ object DateUtils {
         val year = cal.weekYear
         val week = cal.get(Calendar.WEEK_OF_YEAR)
         return String.format(Locale.US, "%04d_W%02d", year, week)
+    }
+
+    fun previousWeekKey(): String {
+        val cal = Calendar.getInstance(TimeZone.getTimeZone("America/Los_Angeles"))
+        cal.firstDayOfWeek = Calendar.MONDAY
+        cal.minimalDaysInFirstWeek = 4
+        cal.add(Calendar.DAY_OF_YEAR, -7)
+        val year = cal.weekYear
+        val week = cal.get(Calendar.WEEK_OF_YEAR)
+        return String.format(Locale.US, "%04d_W%02d", year, week)
+    }
+
+    fun currentWeekShortLabel(): String {
+        val cal = Calendar.getInstance(TimeZone.getTimeZone("America/Los_Angeles"))
+        cal.firstDayOfWeek = Calendar.MONDAY
+        cal.minimalDaysInFirstWeek = 4
+        val week = cal.get(Calendar.WEEK_OF_YEAR)
+        return "Week $week"
+    }
+
+    fun previousWeekShortLabel(): String {
+        val cal = Calendar.getInstance(TimeZone.getTimeZone("America/Los_Angeles"))
+        cal.firstDayOfWeek = Calendar.MONDAY
+        cal.minimalDaysInFirstWeek = 4
+        cal.add(Calendar.DAY_OF_YEAR, -7)
+        val week = cal.get(Calendar.WEEK_OF_YEAR)
+        return "Week $week"
+    }
+
+    fun msUntilNextWeekReset(): Long {
+        val tz = TimeZone.getTimeZone("America/Los_Angeles")
+        val now = Calendar.getInstance(tz)
+        val nextMonday = Calendar.getInstance(tz).apply {
+            firstDayOfWeek = Calendar.MONDAY
+            minimalDaysInFirstWeek = 4
+            set(Calendar.DAY_OF_WEEK, Calendar.MONDAY)
+            set(Calendar.HOUR_OF_DAY, 0)
+            set(Calendar.MINUTE, 0)
+            set(Calendar.SECOND, 0)
+            set(Calendar.MILLISECOND, 0)
+            if (timeInMillis <= now.timeInMillis) {
+                add(Calendar.DAY_OF_YEAR, 7)
+            }
+        }
+        return maxOf(0L, nextMonday.timeInMillis - now.timeInMillis)
+    }
+
+    fun formatDaysHoursCountdown(ms: Long): String {
+        val totalMin = maxOf(0L, ms / 60_000L)
+        val days = totalMin / (60L * 24L)
+        val hours = (totalMin % (60L * 24L)) / 60L
+        val mins = totalMin % 60L
+        return when {
+            days > 0L -> "${days}d ${hours}h"
+            hours > 0L -> "${hours}h ${mins}m"
+            else -> "${mins}m"
+        }
     }
 
     fun dateKeyDaysAgo(daysAgo: Int): String {

@@ -154,11 +154,17 @@ class QuestRepository(private val db: FirebaseFirestore) {
         val path = "leaderboard"
         emitAll(
             db.collection("leaderboard")
-                .orderBy("weeklyXp", Query.Direction.DESCENDING)
-                .limit(25)
+                .limit(100)
                 .snapshots()
                 .map { snap ->
+                    val currentWeek = DateUtils.currentWeekKey()
                     snap.toObjects(LeaderboardEntry::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                        .sortedWith(
+                            compareByDescending<LeaderboardEntry> { it.effectiveWeeklyXp(currentWeek) }
+                                .thenByDescending { it.level }
+                                .thenByDescending { it.currentStreak }
+                        )
+                        .take(50)
                 }
                 .catch { error ->
                     logStreamError(error, OperationType.LIST, path, uid)
@@ -270,6 +276,8 @@ class QuestRepository(private val db: FirebaseFirestore) {
                     "savedNormalCoins" to 60L,
                     "masterHeartsDateKey" to "",
                     "lastLeaderboardRewardWeek" to "",
+                    "weeklyXp" to 0L,
+                    "weeklyXpWeekKey" to DateUtils.currentWeekKey(),
                     "totalQuizzesCompleted" to 0L,
                     "totalQuestionsAnswered" to 0L,
                     "totalCorrectAnswers" to 0L,
@@ -293,6 +301,7 @@ class QuestRepository(private val db: FirebaseFirestore) {
                         uid = uid,
                         displayName = safeName,
                         weeklyXp = 0L,
+                        weekKey = DateUtils.currentWeekKey(),
                         level = 1L,
                         streak = 0L,
                         gender = "BOY",
@@ -335,9 +344,31 @@ class QuestRepository(private val db: FirebaseFirestore) {
                     ) {
                         updates["currentStreak"] = 0L
                     }
+                    val currentWeek = DateUtils.currentWeekKey()
+                    val weekRolledOver = profile.weeklyXpWeekKey != currentWeek
+                    if (weekRolledOver) {
+                        updates["weeklyXp"] = 0L
+                        updates["weeklyXpWeekKey"] = currentWeek
+                    }
                     if (updates.isNotEmpty()) {
                         updates["updatedAt"] = FieldValue.serverTimestamp()
                         ref.update(updates).await()
+                    }
+                    if (weekRolledOver && profile.profilePublic) {
+                        runCatching {
+                            syncLeaderboardEntry(
+                                uid = uid,
+                                displayName = profile.displayName,
+                                weeklyXp = 0L,
+                                weekKey = currentWeek,
+                                level = profile.level,
+                                streak = (updates["currentStreak"] as? Long) ?: profile.currentStreak,
+                                gender = profile.avatarGender,
+                                outfit = profile.equippedOutfit,
+                                accessory = profile.equippedAccessory,
+                                background = profile.equippedBackground
+                            )
+                        }
                     }
                 }
             }
@@ -374,10 +405,12 @@ class QuestRepository(private val db: FirebaseFirestore) {
             if (profilePublic == false) {
                 runCatching { db.collection("leaderboard").document(uid).delete().await() }
             } else if ((profilePublic == true || currentProfile?.profilePublic == true) && currentProfile != null) {
+                val currentWeek = DateUtils.currentWeekKey()
                 syncLeaderboardEntry(
                     uid = uid,
                     displayName = (displayName ?: currentProfile.displayName).trim().take(60).ifBlank { "Learner" },
-                    weeklyXp = currentProfile.totalXp,
+                    weeklyXp = effectiveWeeklyXp(currentProfile, currentWeek),
+                    weekKey = currentWeek,
                     level = currentProfile.level,
                     streak = currentProfile.currentStreak,
                     gender = currentProfile.avatarGender,
@@ -395,10 +428,24 @@ class QuestRepository(private val db: FirebaseFirestore) {
         }
     }
 
+    private fun effectiveWeeklyXp(profile: UserProfile, currentWeek: String): Long =
+        if (profile.weeklyXpWeekKey == currentWeek) profile.weeklyXp.coerceAtLeast(0L) else 0L
+
+    private fun computeNextWeeklyXp(
+        previousWeeklyXp: Long,
+        previousWeekKey: String,
+        deltaXp: Long,
+        currentWeek: String
+    ): Long {
+        val base = if (previousWeekKey == currentWeek) previousWeeklyXp else 0L
+        return (base + deltaXp).coerceAtLeast(0L)
+    }
+
     private suspend fun syncLeaderboardEntry(
         uid: String,
         displayName: String,
         weeklyXp: Long,
+        weekKey: String = DateUtils.currentWeekKey(),
         level: Long,
         streak: Long,
         gender: String = "BOY",
@@ -408,10 +455,26 @@ class QuestRepository(private val db: FirebaseFirestore) {
     ) {
         val safeGender = if (gender.equals("GIRL", ignoreCase = true)) "GIRL" else "BOY"
         val lbRef = db.collection("leaderboard").document(uid)
+        val existingSnap = runCatching { lbRef.get().await() }.getOrNull()
+        val existingWeekKey = existingSnap?.getString("weekKey").orEmpty()
+        val existingWeeklyXp = (existingSnap?.getLong("weeklyXp") ?: 0L).coerceAtLeast(0L)
+        val existingLastWeekKey = existingSnap?.getString("lastWeekKey").orEmpty()
+        val existingLastWeekXp = (existingSnap?.getLong("lastWeekXp") ?: 0L).coerceAtLeast(0L)
+
+        // Preserve completed previous week's final XP when rolling over into a new week
+        val (archivedWeekKey, archivedWeekXp) = if (existingWeekKey.isNotBlank() && existingWeekKey != weekKey) {
+            existingWeekKey to existingWeeklyXp
+        } else {
+            existingLastWeekKey to existingLastWeekXp
+        }
+
         val payload = mapOf(
             "userId" to uid,
             "displayName" to displayName.trim().take(60).ifBlank { "Learner" },
             "weeklyXp" to weeklyXp.coerceAtLeast(0L),
+            "weekKey" to weekKey.take(20),
+            "lastWeekXp" to archivedWeekXp.coerceAtLeast(0L),
+            "lastWeekKey" to archivedWeekKey.take(20),
             "level" to level.coerceIn(1L, 200L),
             "currentStreak" to streak.coerceAtLeast(0L),
             "avatarGender" to safeGender,
@@ -508,7 +571,7 @@ class QuestRepository(private val db: FirebaseFirestore) {
                 if (curAch.size != beforeSize) {
                     userDoc(uid).update(
                         mapOf(
-                            "unlockedAchievements" to curAch.toList().take(50),
+                            "unlockedAchievements" to curAch.toList().take(100),
                             "updatedAt" to FieldValue.serverTimestamp()
                         )
                     ).await()
@@ -702,8 +765,15 @@ class QuestRepository(private val db: FirebaseFirestore) {
             }
 
             val today = DateUtils.todayKey()
+            val currentWeek = DateUtils.currentWeekKey()
             val prevXp = currentProfile.totalXp
             val newXp = prevXp + xpEarned
+            val newWeeklyXp = computeNextWeeklyXp(
+                previousWeeklyXp = currentProfile.weeklyXp,
+                previousWeekKey = currentProfile.weeklyXpWeekKey,
+                deltaXp = xpEarned,
+                currentWeek = currentWeek
+            )
             val prevLevel = GameCatalog.computeLevel(prevXp)
             val newLevel = GameCatalog.computeLevel(newXp)
 
@@ -766,19 +836,26 @@ class QuestRepository(private val db: FirebaseFirestore) {
             unlockIf(totalQuizzes >= 1L, "first_quiz")
             unlockIf(totalQuizzes >= 5L, "quizzes_5")
             unlockIf(totalQuizzes >= 10L, "quizzes_10")
+            unlockIf(totalQuizzes >= 15L, "quizzes_15")
             unlockIf(totalQuizzes >= 25L, "quizzes_25")
             unlockIf(totalQuizzes >= 50L, "quizzes_50")
+            unlockIf(totalQuizzes >= 75L, "quizzes_75")
             unlockIf(totalQuizzes >= 100L, "dedicated_100")
+            unlockIf(totalQuizzes >= 150L, "quizzes_150")
             unlockIf(totalQuizzes >= 250L, "quizzes_250")
+            unlockIf(totalQuizzes >= 500L, "quizzes_500")
             // Accuracy
             unlockIf(perfect, "perfect_score")
             // Streaks
             unlockIf(newStreak >= 3L, "streak_3")
+            unlockIf(newStreak >= 5L, "streak_5")
             unlockIf(newStreak >= 7L, "streak_7")
             unlockIf(newStreak >= 14L, "streak_14")
+            unlockIf(newStreak >= 21L, "streak_21")
             unlockIf(newStreak >= 30L, "streak_30")
             unlockIf(newStreak >= 60L, "streak_60")
             unlockIf(newStreak >= 100L, "streak_100")
+            unlockIf(newStreak >= 180L, "streak_180")
             unlockIf(newStreak >= 365L, "streak_365")
             // PDFs
             unlockIf(existingDocsCount >= 1, "bookworm_1")
@@ -796,8 +873,10 @@ class QuestRepository(private val db: FirebaseFirestore) {
             // Bosses
             unlockIf(bossDefeated || totalBosses >= 1L, "boss_slayer")
             unlockIf(totalBosses >= 3L, "boss_3")
+            unlockIf(totalBosses >= 5L, "boss_5")
             unlockIf(totalBosses >= 10L, "boss_10")
             unlockIf(totalBosses >= 25L, "boss_25")
+            unlockIf(totalBosses >= 50L, "boss_50")
             // RPG Levels
             unlockIf(newLevel >= 5L, "level_5")
             unlockIf(newLevel >= 10L, "level_10")
@@ -807,20 +886,39 @@ class QuestRepository(private val db: FirebaseFirestore) {
             unlockIf(newLevel >= 50L, "level_50")
             // Questions answered & correct
             unlockIf(totalQ >= 50L, "questions_50")
+            unlockIf(totalQ >= 100L, "questions_100")
             unlockIf(totalQ >= 250L, "questions_250")
             unlockIf(totalQ >= 500L, "questions_500")
             unlockIf(totalQ >= 1000L, "questions_1000")
+            unlockIf(totalQ >= 1500L, "questions_1500")
+            unlockIf(totalQ >= 2500L, "questions_2500")
+            unlockIf(totalCorrect >= 50L, "correct_50")
             unlockIf(totalCorrect >= 100L, "correct_100")
+            unlockIf(totalCorrect >= 250L, "correct_250")
             unlockIf(totalCorrect >= 500L, "correct_500")
+            unlockIf(totalCorrect >= 1000L, "correct_1000")
             // Total XP
+            unlockIf(newXp >= 500L, "xp_500")
             unlockIf(newXp >= 1000L, "xp_1000")
+            unlockIf(newXp >= 2500L, "xp_2500")
             unlockIf(newXp >= 5000L, "xp_5000")
+            unlockIf(newXp >= 10000L, "xp_10000")
             unlockIf(newXp >= 20000L, "xp_20000")
+            unlockIf(newXp >= 50000L, "xp_50000")
+            // Study Time
+            unlockIf(totalSec >= 1800L, "study_30m")
+            unlockIf(totalSec >= 7200L, "study_2h")
+            unlockIf(totalSec >= 36000L, "study_10h")
             // Cosmetics & Coins
             unlockIf(owned.size >= 10, "collector_10")
             unlockIf(owned.size >= 15, "collector")
+            unlockIf(owned.size >= 20, "collector_20")
             unlockIf(owned.size >= 25, "collector_25")
+            unlockIf(owned.size >= 30, "collector_30")
+            unlockIf(finalCoins >= 200L, "coins_200")
             unlockIf(finalCoins >= 500L, "coins_500")
+            unlockIf(finalCoins >= 1000L, "coins_1000")
+            unlockIf(finalCoins >= 2500L, "coins_2500")
 
             // Write immutable session record & XP transaction ledger + update profile & daily activity
             val batch = db.batch()
@@ -858,6 +956,8 @@ class QuestRepository(private val db: FirebaseFirestore) {
                 userDoc(uid),
                 mapOf(
                     "totalXp" to newXp,
+                    "weeklyXp" to newWeeklyXp,
+                    "weeklyXpWeekKey" to currentWeek,
                     "level" to newLevel,
                     "coins" to finalCoins,
                     "currentStreak" to newStreak,
@@ -871,7 +971,7 @@ class QuestRepository(private val db: FirebaseFirestore) {
                     "totalCorrectAnswers" to totalCorrect,
                     "totalLearningSeconds" to totalSec,
                     "bossesDefeated" to totalBosses,
-                    "unlockedAchievements" to unlocked.toList().take(50),
+                    "unlockedAchievements" to unlocked.toList().take(100),
                     "ownedCosmetics" to owned.toList().take(100),
                     "streakHistory" to trimmedHistory,
                     "updatedAt" to FieldValue.serverTimestamp()
@@ -997,7 +1097,8 @@ class QuestRepository(private val db: FirebaseFirestore) {
                     syncLeaderboardEntry(
                         uid = uid,
                         displayName = currentProfile.displayName,
-                        weeklyXp = newXp,
+                        weeklyXp = newWeeklyXp,
+                        weekKey = currentWeek,
                         level = newLevel,
                         streak = newStreak,
                         gender = currentProfile.avatarGender,
@@ -1086,7 +1187,14 @@ class QuestRepository(private val db: FirebaseFirestore) {
                 }
             }
 
+            val currentWeek = DateUtils.currentWeekKey()
             val newXp = currentProfile.totalXp + bonusXp
+            val newWeeklyXp = computeNextWeeklyXp(
+                previousWeeklyXp = currentProfile.weeklyXp,
+                previousWeekKey = currentProfile.weeklyXpWeekKey,
+                deltaXp = bonusXp,
+                currentWeek = currentWeek
+            )
             val newLevel = GameCatalog.computeLevel(newXp)
             val batch = db.batch()
             batch.set(
@@ -1101,13 +1209,23 @@ class QuestRepository(private val db: FirebaseFirestore) {
             )
             val nextCoins = (currentProfile.coins + coins).coerceAtMost(GameCatalog.MAX_COINS)
             val unlocked = currentProfile.unlockedAchievements.toMutableSet()
+            unlocked.add("chest_opener")
             if (owned.size >= 10) unlocked.add("collector_10")
             if (owned.size >= 15) unlocked.add("collector")
+            if (owned.size >= 20) unlocked.add("collector_20")
             if (owned.size >= 25) unlocked.add("collector_25")
+            if (owned.size >= 30) unlocked.add("collector_30")
+            if (nextCoins >= 200L) unlocked.add("coins_200")
             if (nextCoins >= 500L) unlocked.add("coins_500")
+            if (nextCoins >= 1000L) unlocked.add("coins_1000")
+            if (nextCoins >= 2500L) unlocked.add("coins_2500")
+            if (newXp >= 500L) unlocked.add("xp_500")
             if (newXp >= 1000L) unlocked.add("xp_1000")
+            if (newXp >= 2500L) unlocked.add("xp_2500")
             if (newXp >= 5000L) unlocked.add("xp_5000")
+            if (newXp >= 10000L) unlocked.add("xp_10000")
             if (newXp >= 20000L) unlocked.add("xp_20000")
+            if (newXp >= 50000L) unlocked.add("xp_50000")
             if (newLevel >= 5L) unlocked.add("level_5")
             if (newLevel >= 10L) unlocked.add("level_10")
             if (newLevel >= 20L) unlocked.add("level_20")
@@ -1118,15 +1236,34 @@ class QuestRepository(private val db: FirebaseFirestore) {
                 userDoc(uid),
                 mapOf(
                     "totalXp" to newXp,
+                    "weeklyXp" to newWeeklyXp,
+                    "weeklyXpWeekKey" to currentWeek,
                     "level" to newLevel,
                     "coins" to nextCoins,
                     "dailyChestClaimedDate" to today,
                     "ownedCosmetics" to owned.toList().take(100),
-                    "unlockedAchievements" to unlocked.toList().take(50),
+                    "unlockedAchievements" to unlocked.toList().take(100),
                     "updatedAt" to FieldValue.serverTimestamp()
                 )
             )
             batch.commit().await()
+
+            if (currentProfile.profilePublic) {
+                runCatching {
+                    syncLeaderboardEntry(
+                        uid = uid,
+                        displayName = currentProfile.displayName,
+                        weeklyXp = newWeeklyXp,
+                        weekKey = currentWeek,
+                        level = newLevel,
+                        streak = currentProfile.currentStreak,
+                        gender = currentProfile.avatarGender,
+                        outfit = currentProfile.equippedOutfit,
+                        accessory = currentProfile.equippedAccessory,
+                        background = currentProfile.equippedBackground
+                    )
+                }
+            }
 
             Result.success(ChestReward(rarity, bonusXp, coins, chosen, isDuplicate))
         } catch (e: CancellationException) {
@@ -1146,13 +1283,14 @@ class QuestRepository(private val db: FirebaseFirestore) {
             val uid = requireUserId()
             val tier = GameCatalog.leaderboardRewardForRank(rank)
                 ?: return Result.failure(IllegalArgumentException("Only top 3 leaderboard ranks receive a Winner Crate."))
-            val weekKey = DateUtils.currentWeekKey()
-            if (currentProfile.lastLeaderboardRewardWeek == weekKey) {
-                return Result.failure(IllegalStateException("You already claimed this week's Winner Crate!"))
+            val rewardWeekKey = DateUtils.previousWeekKey()
+            val currentWeekKey = DateUtils.currentWeekKey()
+            if (currentProfile.lastLeaderboardRewardWeek == rewardWeekKey) {
+                return Result.failure(IllegalStateException("You already claimed last week's Winner Crate!"))
             }
 
             val profileRef = userDoc(uid)
-            val txRef = profileRef.collection("xpTransactions").document("lb_reward_$weekKey")
+            val txRef = profileRef.collection("xpTransactions").document("lb_reward_$rewardWeekKey")
             path = txRef.path
 
             val rarityPool = when (tier.rank) {
@@ -1173,15 +1311,15 @@ class QuestRepository(private val db: FirebaseFirestore) {
             db.runTransaction { tx ->
                 val txSnap = tx.get(txRef)
                 if (txSnap.exists()) {
-                    throw IllegalStateException("You already claimed this week's Winner Crate!")
+                    throw IllegalStateException("You already claimed last week's Winner Crate!")
                 }
                 val pSnap = tx.get(profileRef)
                 if (!pSnap.exists()) {
                     throw IllegalStateException("Profile not found.")
                 }
                 val lastClaimed = pSnap.getString("lastLeaderboardRewardWeek").orEmpty()
-                if (lastClaimed == weekKey) {
-                    throw IllegalStateException("You already claimed this week's Winner Crate!")
+                if (lastClaimed == rewardWeekKey) {
+                    throw IllegalStateException("You already claimed last week's Winner Crate!")
                 }
 
                 @Suppress("UNCHECKED_CAST")
@@ -1204,12 +1342,40 @@ class QuestRepository(private val db: FirebaseFirestore) {
                 newLevel = GameCatalog.computeLevel(newXp)
                 val nextCoins = (baseCoins + totalCoinsAwarded).coerceAtMost(GameCatalog.MAX_COINS)
 
+                val unlocked = ((pSnap.get("unlockedAchievements") as? List<*>)
+                    ?.mapNotNull { it as? String }
+                    ?.toMutableSet() ?: currentProfile.unlockedAchievements.toMutableSet())
+                unlocked.add("lb_top3")
+                if (tier.rank == 1) unlocked.add("lb_champion")
+                if (owned.size >= 10) unlocked.add("collector_10")
+                if (owned.size >= 15) unlocked.add("collector")
+                if (owned.size >= 20) unlocked.add("collector_20")
+                if (owned.size >= 25) unlocked.add("collector_25")
+                if (owned.size >= 30) unlocked.add("collector_30")
+                if (nextCoins >= 200L) unlocked.add("coins_200")
+                if (nextCoins >= 500L) unlocked.add("coins_500")
+                if (nextCoins >= 1000L) unlocked.add("coins_1000")
+                if (nextCoins >= 2500L) unlocked.add("coins_2500")
+                if (newXp >= 500L) unlocked.add("xp_500")
+                if (newXp >= 1000L) unlocked.add("xp_1000")
+                if (newXp >= 2500L) unlocked.add("xp_2500")
+                if (newXp >= 5000L) unlocked.add("xp_5000")
+                if (newXp >= 10000L) unlocked.add("xp_10000")
+                if (newXp >= 20000L) unlocked.add("xp_20000")
+                if (newXp >= 50000L) unlocked.add("xp_50000")
+                if (newLevel >= 5L) unlocked.add("level_5")
+                if (newLevel >= 10L) unlocked.add("level_10")
+                if (newLevel >= 20L) unlocked.add("level_20")
+                if (newLevel >= 30L) unlocked.add("level_30")
+                if (newLevel >= 40L) unlocked.add("level_40")
+                if (newLevel >= 50L) unlocked.add("level_50")
+
                 tx.set(
                     txRef,
                     mapOf(
                         "userId" to uid,
-                        "sourceId" to "lb_reward_$weekKey",
-                        "reason" to "Leaderboard #${tier.rank} ${tier.title} Crate",
+                        "sourceId" to "lb_reward_$rewardWeekKey",
+                        "reason" to "Last Week Leaderboard #${tier.rank} ${tier.title} Crate",
                         "amount" to tier.bonusXp,
                         "createdAt" to FieldValue.serverTimestamp()
                     )
@@ -1220,8 +1386,9 @@ class QuestRepository(private val db: FirebaseFirestore) {
                         "totalXp" to newXp,
                         "level" to newLevel,
                         "coins" to nextCoins,
-                        "lastLeaderboardRewardWeek" to weekKey,
+                        "lastLeaderboardRewardWeek" to rewardWeekKey,
                         "ownedCosmetics" to owned.toList().take(100),
+                        "unlockedAchievements" to unlocked.toList().take(100),
                         "updatedAt" to FieldValue.serverTimestamp()
                     )
                 )
@@ -1232,7 +1399,8 @@ class QuestRepository(private val db: FirebaseFirestore) {
                     syncLeaderboardEntry(
                         uid = uid,
                         displayName = currentProfile.displayName,
-                        weeklyXp = newXp,
+                        weeklyXp = effectiveWeeklyXp(currentProfile, currentWeekKey),
+                        weekKey = currentWeekKey,
                         level = newLevel,
                         streak = currentProfile.currentStreak,
                         gender = currentProfile.avatarGender,
@@ -1292,11 +1460,13 @@ class QuestRepository(private val db: FirebaseFirestore) {
                 )
             ).await()
             if (currentProfile.profilePublic) {
+                val currentWeek = DateUtils.currentWeekKey()
                 runCatching {
                     syncLeaderboardEntry(
                         uid = uid,
                         displayName = currentProfile.displayName,
-                        weeklyXp = currentProfile.totalXp,
+                        weeklyXp = effectiveWeeklyXp(currentProfile, currentWeek),
+                        weekKey = currentWeek,
                         level = currentProfile.level,
                         streak = currentProfile.currentStreak,
                         gender = safeGender,
@@ -1329,12 +1499,14 @@ class QuestRepository(private val db: FirebaseFirestore) {
             val unlocked = currentProfile.unlockedAchievements.toMutableSet()
             if (owned.size >= 10) unlocked.add("collector_10")
             if (owned.size >= 15) unlocked.add("collector")
+            if (owned.size >= 20) unlocked.add("collector_20")
             if (owned.size >= 25) unlocked.add("collector_25")
+            if (owned.size >= 30) unlocked.add("collector_30")
             ref.update(
                 mapOf(
                     "coins" to currentProfile.coins - item.coinPrice,
                     "ownedCosmetics" to owned,
-                    "unlockedAchievements" to unlocked.toList().take(50),
+                    "unlockedAchievements" to unlocked.toList().take(100),
                     "updatedAt" to FieldValue.serverTimestamp()
                 )
             ).await()
@@ -2006,8 +2178,10 @@ class QuestRepository(private val db: FirebaseFirestore) {
 
             val profileRef = userDoc(uid)
             val txRef = profileRef.collection("xpTransactions").document("battle_${battle.id}")
+            val currentWeek = DateUtils.currentWeekKey()
             var applied = false
             var newXp = currentProfile.totalXp
+            var newWeeklyXp = effectiveWeeklyXp(currentProfile, currentWeek)
             var newLevel = currentProfile.level
 
             db.runTransaction { tx ->
@@ -2018,7 +2192,10 @@ class QuestRepository(private val db: FirebaseFirestore) {
                 if (!pSnap.exists()) return@runTransaction
 
                 val currentXp = pSnap.getLong("totalXp") ?: currentProfile.totalXp
+                val curWeeklyXp = pSnap.getLong("weeklyXp") ?: 0L
+                val curWeekKey = pSnap.getString("weeklyXpWeekKey").orEmpty()
                 newXp = (currentXp + xpDelta).coerceAtLeast(0L)
+                newWeeklyXp = computeNextWeeklyXp(curWeeklyXp, curWeekKey, xpDelta, currentWeek)
                 newLevel = GameCatalog.computeLevel(newXp)
 
                 if (xpDelta > 0L) {
@@ -2042,9 +2219,13 @@ class QuestRepository(private val db: FirebaseFirestore) {
                         ?.mapNotNull { it as? String }
                         ?.toMutableSet() ?: currentProfile.unlockedAchievements.toMutableSet()
                     if (xpDelta > 0L) existingAch.add("battle_victor")
+                    if (newXp >= 500L) existingAch.add("xp_500")
                     if (newXp >= 1000L) existingAch.add("xp_1000")
+                    if (newXp >= 2500L) existingAch.add("xp_2500")
                     if (newXp >= 5000L) existingAch.add("xp_5000")
+                    if (newXp >= 10000L) existingAch.add("xp_10000")
                     if (newXp >= 20000L) existingAch.add("xp_20000")
+                    if (newXp >= 50000L) existingAch.add("xp_50000")
                     if (newLevel >= 5L) existingAch.add("level_5")
                     if (newLevel >= 10L) existingAch.add("level_10")
                     if (newLevel >= 20L) existingAch.add("level_20")
@@ -2055,8 +2236,10 @@ class QuestRepository(private val db: FirebaseFirestore) {
                         profileRef,
                         mapOf(
                             "totalXp" to newXp,
+                            "weeklyXp" to newWeeklyXp,
+                            "weeklyXpWeekKey" to currentWeek,
                             "level" to newLevel,
-                            "unlockedAchievements" to existingAch.toList().take(50),
+                            "unlockedAchievements" to existingAch.toList().take(100),
                             "updatedAt" to FieldValue.serverTimestamp()
                         )
                     )
@@ -2077,7 +2260,8 @@ class QuestRepository(private val db: FirebaseFirestore) {
                     syncLeaderboardEntry(
                         uid = uid,
                         displayName = currentProfile.displayName,
-                        weeklyXp = newXp,
+                        weeklyXp = newWeeklyXp,
+                        weekKey = currentWeek,
                         level = newLevel,
                         streak = currentProfile.currentStreak,
                         gender = currentProfile.avatarGender,

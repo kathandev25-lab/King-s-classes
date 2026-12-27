@@ -70,6 +70,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.core.HapticFeedbackHelper
+import com.example.data.DateUtils
 import com.example.data.FriendBattle
 import com.example.data.Friendship
 import com.example.data.GameCatalog
@@ -77,6 +78,7 @@ import com.example.data.LeaderboardEntry
 import com.example.ui.QuestOverlay
 import com.example.ui.QuestUiState
 import com.example.ui.components.QuestAvatar
+import kotlinx.coroutines.delay
 
 private data class BattleTarget(
     val uid: String,
@@ -336,9 +338,26 @@ private fun RankingsTabContent(
     onBattleClick: (LeaderboardEntry) -> Unit
 ) {
     val myUid = state.myUid
+    val currentWeekKey = state.currentWeekKey
+    val previousWeekKey = state.previousWeekKey
     val eligibleTier = state.eligibleWinnerCrateTier
     val myRank = state.myLeaderboardRank
-    val alreadyClaimedThisWeek = myRank in 1..3 && state.profile.lastLeaderboardRewardWeek == state.currentWeekKey
+    val myLastWeekRank = state.myLastWeekRank
+    val alreadyClaimedLastWeek = myLastWeekRank in 1..3 && state.myLastWeekXp > 0L && state.profile.lastLeaderboardRewardWeek == previousWeekKey
+    var resetCountdownMs by remember { mutableStateOf(DateUtils.msUntilNextWeekReset()) }
+    LaunchedEffect(Unit) {
+        while (true) {
+            delay(60_000L)
+            resetCountdownMs = DateUtils.msUntilNextWeekReset()
+        }
+    }
+    val rankedEntries = remember(state.leaderboard, currentWeekKey) {
+        state.leaderboard.sortedWith(
+            compareByDescending<LeaderboardEntry> { it.effectiveWeeklyXp(currentWeekKey) }
+                .thenByDescending { it.level }
+                .thenByDescending { it.currentStreak }
+        )
+    }
 
     if (state.leaderboard.isEmpty()) {
         Column(
@@ -385,6 +404,7 @@ private fun RankingsTabContent(
                         verticalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
                         Row(
+                            modifier = Modifier.fillMaxWidth(),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
@@ -394,11 +414,44 @@ private fun RankingsTabContent(
                                 tint = MaterialTheme.colorScheme.tertiary
                             )
                             Text(
-                                text = "Weekly Top-3 Rewards & Winner Crates",
+                                text = "${DateUtils.currentWeekShortLabel()} Rewards",
                                 style = MaterialTheme.typography.titleSmall,
-                                fontWeight = FontWeight.Bold
+                                fontWeight = FontWeight.Bold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f)
                             )
+                            Surface(
+                                color = MaterialTheme.colorScheme.surface,
+                                shape = RoundedCornerShape(999.dp)
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                ) {
+                                    Icon(
+                                        Icons.Rounded.Schedule,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(13.dp),
+                                        tint = MaterialTheme.colorScheme.primary
+                                    )
+                                    Text(
+                                        text = "Resets in ${DateUtils.formatDaysHoursCountdown(resetCountdownMs)}",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.primary,
+                                        fontWeight = FontWeight.SemiBold,
+                                        maxLines = 1,
+                                        softWrap = false
+                                    )
+                                }
+                            }
                         }
+                        Text(
+                            text = "Ranks restart at 0 XP every Monday at 12:00 AM PT. Crates are awarded after the week ends based on final Top-3 ranks!",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.spacedBy(6.dp)
@@ -418,13 +471,17 @@ private fun RankingsTabContent(
                                             text = "#${tier.rank} ${tier.title}",
                                             style = MaterialTheme.typography.labelSmall,
                                             fontWeight = FontWeight.Bold,
-                                            maxLines = 1
+                                            maxLines = 1,
+                                            softWrap = false,
+                                            overflow = TextOverflow.Ellipsis
                                         )
                                         Text(
                                             text = "+${tier.bonusXp} XP · +${tier.bonusCoins}c",
                                             style = MaterialTheme.typography.labelSmall,
                                             color = MaterialTheme.colorScheme.primary,
-                                            maxLines = 1
+                                            maxLines = 1,
+                                            softWrap = false,
+                                            overflow = TextOverflow.Ellipsis
                                         )
                                         Text(
                                             text = "${tier.crateRarity.label} Crate",
@@ -447,19 +504,26 @@ private fun RankingsTabContent(
                             ) {
                                 Icon(Icons.Rounded.CardGiftcard, contentDescription = null, modifier = Modifier.size(18.dp))
                                 Spacer(Modifier.width(6.dp))
-                                Text("Claim #${eligibleTier.rank} ${eligibleTier.crateName}!")
+                                Text("Claim ${DateUtils.previousWeekShortLabel()} #${eligibleTier.rank} ${eligibleTier.crateName}!")
                             }
-                        } else if (alreadyClaimedThisWeek) {
+                        } else if (alreadyClaimedLastWeek) {
                             Text(
-                                text = "Winner Crate claimed for this week! Keep earning XP to defend your rank.",
+                                text = "Last week's Winner Crate claimed! Hold Top 3 until Monday to win another.",
                                 style = MaterialTheme.typography.labelSmall,
                                 color = MaterialTheme.colorScheme.primary
+                            )
+                        } else if (myRank in 1..3 && state.myWeeklyXp > 0L) {
+                            Text(
+                                text = "You're #$myRank this week! Keep your spot until Monday to unlock your crate.",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.primary,
+                                fontWeight = FontWeight.SemiBold
                             )
                         }
                     }
                 }
             }
-            items(state.leaderboard.mapIndexed { i, e -> i + 1 to e }, key = { it.second.userId.ifBlank { it.second.id } }) { (rank, entry) ->
+            items(rankedEntries.mapIndexed { i, e -> i + 1 to e }, key = { it.second.userId.ifBlank { it.second.id } }) { (rank, entry) ->
                 val targetUid = entry.userId.ifBlank { entry.id }
                 val isMe = targetUid == myUid
                 val rel = friendshipByOtherUid[targetUid]
@@ -481,6 +545,8 @@ private fun RankingsTabContent(
                             "#$rank",
                             style = MaterialTheme.typography.titleMedium,
                             fontWeight = FontWeight.Bold,
+                            maxLines = 1,
+                            softWrap = false,
                             color = if (rank <= 3) MaterialTheme.colorScheme.tertiary else MaterialTheme.colorScheme.onSurfaceVariant
                         )
                         QuestAvatar(
@@ -499,7 +565,7 @@ private fun RankingsTabContent(
                                 overflow = TextOverflow.Ellipsis
                             )
                             Text(
-                                "Lv.${entry.level} · ${entry.weeklyXp} XP · ${entry.currentStreak}d",
+                                "${entry.effectiveWeeklyXp(currentWeekKey)} XP this week · Lv.${entry.level} · ${entry.currentStreak}d",
                                 style = MaterialTheme.typography.labelSmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
